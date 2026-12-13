@@ -399,7 +399,7 @@ inputs:
     abnormal_when: true
 vision:
   camera_model: ESP32-CAM (MJPEG over Wi-Fi, inspected on the UNO Q)
-  stream_url: http://TBD_ESP32_CAM_IP:81/stream
+  stream_url: http://10.123.4.96:81/stream
   led_output: inspection_led
   led_settle_ms: 150
   capture_timeout_s: 3.0

@@ -125,7 +125,9 @@ static esp_err_t streamHandler(httpd_req_t *req) {
   if (res != ESP_OK) return res;
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
 
-  char head[64];
+  // The part header is about 90 bytes with the 30-character boundary, so a
+  // 64-byte buffer cut it short and the stream could not be decoded.
+  char head[160];
   while (true) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) {

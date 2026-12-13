@@ -26,6 +26,17 @@ The board is at `10.123.4.128`. The camera gets an address like
 The laptop does not have to be on that Wi-Fi. It only helps for the checks in
 step 4.
 
+## Current camera
+
+The camera in use was flashed from this PC on COM15 and joined `CMF`:
+
+- address: `10.123.4.96`
+- board model: `AI_THINKER_ESP32CAM`, sensor OV2640
+- stream: `http://10.123.4.96:81/stream`
+
+The board config already holds this address. The hotspot can give a different
+address after a restart, so read the serial port again if the picture stops.
+
 ## Steps
 
 1. **Set the Wi-Fi names.** In `janatics_cam/janatics_cam.ino`, edit
@@ -86,6 +97,7 @@ separate 5 V supply, not the 3.3 V pin.
 | Camera found by ping but `:81` is closed | The sketch is not on the board (the old demo sketch runs). Flash again. |
 | HMI camera `ERROR` but the browser shows the stream | `stream_url` still has `TBD_ESP32_CAM_IP`, or it has the laptop address instead of the camera address. |
 | Picture freezes after some minutes | Weak Wi-Fi signal. Move the camera or the router. |
+| `ESP32-CAM stream read interrupted` | The part header was cut to 64 bytes. It is 160 bytes now. Flash the sketch again. |
 
 ## Files
 
