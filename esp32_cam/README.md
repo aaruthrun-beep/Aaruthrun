@@ -30,12 +30,28 @@ step 4.
 
 The camera in use was flashed from this PC on COM15 and joined `CMF`:
 
-- address: `10.123.4.96`
+- address: `10.123.4.97` (the board before it was `10.123.4.96`)
 - board model: `AI_THINKER_ESP32CAM`, sensor OV2640
-- stream: `http://10.123.4.96:81/stream`
+- stream: `http://10.123.4.97:81/stream`
 
 The board config already holds this address. The hotspot can give a different
 address after a restart, so read the serial port again if the picture stops.
+
+## Steady picture, no flicker
+
+The photo LED is a steady light, so the picture should not move in brightness.
+Measured on the live stream, 15 frames 0.6 s apart:
+
+| Setting | Gray level | Spread |
+| --- | --- | --- |
+| Auto exposure (default) | 126.5 | 0.3 |
+| Fixed exposure | 129.0 | 0.4 |
+
+Both are steady, so the flicker seen on the older camera did not come back on
+this board. If a picture ever flickers again, set `FIXED_EXPOSURE` to 1 at the
+top of the sketch: it turns auto exposure off and uses `EXPOSURE_VALUE` and
+`GAIN_VALUE` instead. `EXPOSURE_VALUE` 400 with gain 8 gave a white picture;
+120 with gain 2 was right for this cell.
 
 ## Steps
 

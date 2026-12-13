@@ -23,6 +23,14 @@ const char *WIFI_PASS = "123456789";
 #define FLASH_LED 4
 static bool LED_ON = true;
 
+// ---- steady picture ----
+// The LED light is constant, but auto exposure hunts from frame to frame, so the
+// video looks like it flickers. A fixed exposure and a small fixed gain stop
+// that; the LED is always on, so the light does not change either.
+#define FIXED_EXPOSURE 0
+#define EXPOSURE_VALUE 120   // 0..1200, higher is longer
+#define GAIN_VALUE 2         // 0..30
+
 // ---- camera pin maps ----
 struct PinMap {
   const char *name;
@@ -121,6 +129,12 @@ static bool startCamera() {
     s->set_ae_level(s, -1);
     // The balls are small. More edge sharpness keeps them apart from the ring.
     s->set_sharpness(s, 2);
+    if (FIXED_EXPOSURE) {
+      s->set_exposure_ctrl(s, 0);
+      s->set_aec_value(s, EXPOSURE_VALUE);
+      s->set_gain_ctrl(s, 0);
+      s->set_agc_gain(s, GAIN_VALUE);
+    }
     return true;
   }
   return false;
