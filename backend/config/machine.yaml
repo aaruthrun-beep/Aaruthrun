@@ -413,10 +413,10 @@ vision:
   thresholds:
     expected_ball_count: 7
     ball_mode: 1
-    ball_r_min: 3
-    ball_r_max: 26
+    ball_r_min: 1
+    ball_r_max: 16
     hough_p2: 22
-    ball_v_min: 115
+    ball_v_min: 140
     ball_s_max: 140
     h_min: 0
     h_max: 179
