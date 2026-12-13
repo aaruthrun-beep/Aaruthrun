@@ -154,6 +154,9 @@ class PendingCmd:
     cmd: str
     timeout: float
     future: asyncio.Future[Response]
+    # A poll (M105/M114) must not flag the board as faulty when it is late:
+    # the board is busy, not broken, and the link watchdog decides that.
+    quiet: bool = False
 
 
 StreamFactory = Callable[[str, int], Any]
@@ -308,11 +311,13 @@ class SerialController(Controller):
         await self._close_transport()
         self.status = ConnState.DISCONNECTED
 
-    async def send(self, cmd: str, timeout: float = 5.0) -> Response:
+    async def send(self, cmd: str, timeout: float = 5.0, *, quiet: bool = False) -> Response:
         if self.status != ConnState.READY or self._writer is None or self._reader is None:
             raise ControllerError(f"{self.name} is not READY (status={self.status.value})")
         fut: asyncio.Future[Response] = asyncio.get_running_loop().create_future()
-        await self._cmd_queue.put(PendingCmd(cmd=cmd.strip(), timeout=timeout, future=fut))
+        await self._cmd_queue.put(
+            PendingCmd(cmd=cmd.strip(), timeout=timeout, future=fut, quiet=quiet)
+        )
         # The worker bounds its own wait, but it can be busy behind a long or
         # stuck command. Cap the queue wait too, or an API call hangs forever.
         try:

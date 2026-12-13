@@ -123,7 +123,7 @@ class MarlinController(SerialController):
                 continue  # a real command is in flight, never cut it short
             before = self.last_rx_ts
             with suppress(Exception):
-                await asyncio.wait_for(self.send("M105", timeout=2.0), timeout=3.0)
+                await asyncio.wait_for(self.send("M105", timeout=2.0, quiet=True), timeout=3.0)
             await asyncio.sleep(2.0)
             if self.status == ConnState.READY and self.last_rx_ts == before:
                 await self._handle_transport_drop("Marlin stopped answering")
@@ -158,7 +158,7 @@ class MarlinController(SerialController):
         while not self._closing:
             pending = await self._cmd_queue.get()
             try:
-                resp = await self._execute_one(pending.cmd, pending.timeout)
+                resp = await self._execute_one(pending.cmd, pending.timeout, pending.quiet)
                 if not pending.future.done():
                     pending.future.set_result(resp)
             except Exception as exc:
@@ -167,7 +167,7 @@ class MarlinController(SerialController):
             finally:
                 self._cmd_queue.task_done()
 
-    async def _execute_one(self, cmd: str, timeout: float) -> Response:
+    async def _execute_one(self, cmd: str, timeout: float, quiet: bool = False) -> Response:
         if self._writer is None or self._reader is None or self.status != ConnState.READY:
             raise ControllerError(f"{self.name} serial transport unavailable")
 
@@ -189,18 +189,12 @@ class MarlinController(SerialController):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                self.error_count += 1
-                self.last_error = f"Timeout waiting for ok on '{cmd}'"
-                self._log("SYS", self.last_error)
-                raise ControllerError(self.last_error)
+                raise ControllerError(self._timeout(cmd, quiet))
 
             try:
                 raw = await asyncio.wait_for(self._reader.readline(), timeout=remaining)
             except asyncio.TimeoutError:
-                self.error_count += 1
-                self.last_error = f"Timeout waiting for ok on '{cmd}'"
-                self._log("SYS", self.last_error)
-                raise ControllerError(self.last_error)
+                raise ControllerError(self._timeout(cmd, quiet))
             except Exception as exc:
                 await self._handle_transport_drop(f"RX error: {exc}")
                 raise ControllerError(f"{self.name} read failed: {exc}") from exc
@@ -257,6 +251,16 @@ class MarlinController(SerialController):
 
             lines.append(line)
 
+    def _timeout(self, cmd: str, quiet: bool) -> str:
+        """Record a command timeout, unless it is a poll the board was too busy for."""
+        text = f"Timeout waiting for ok on '{cmd}'"
+        if quiet:
+            return text
+        self.error_count += 1
+        self.last_error = text
+        self._log("SYS", text)
+        return text
+
     async def _poll_loop(self) -> None:
         while not self._closing:
             rate = self.cfg.poll_moving_hz if self._moving else self.cfg.poll_idle_hz
@@ -276,7 +280,7 @@ class MarlinController(SerialController):
             if not self._cmd_queue.empty():
                 continue
             with suppress(Exception):
-                await self.send("M114", timeout=2.0)
+                await self.send("M114", timeout=2.0, quiet=True)
 
     async def home(self, axes: list[str] | None = None) -> None:
         self._moving = True
@@ -360,12 +364,20 @@ class MarlinController(SerialController):
         return dict(settings)
 
     async def hold(self) -> None:
-        """Marlin quickstop (M410) halts planned moves cleanly."""
+        """Marlin quickstop (M410) halts planned moves cleanly.
+
+        M410 is not a hold: the planner is cleared and Marlin stays ready. So the
+        HOLD flag lasts only for this call. It used to stay set, and then the HMI
+        showed "Marlin (HOLD)" forever and the position poll stopped.
+        """
         self._held = True
         self._moving = False
-        if self.status == ConnState.READY:
-            with suppress(Exception):
-                await self.send("M410", timeout=2.0)
+        try:
+            if self.status == ConnState.READY:
+                with suppress(Exception):
+                    await self.send("M410", timeout=2.0)
+        finally:
+            self._held = False
 
     async def resume(self) -> None:
         self._held = False

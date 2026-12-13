@@ -109,7 +109,12 @@ def create_app(
 
         @app.get("/")
         async def serve_spa_root() -> FileResponse:
-            return FileResponse(str(frontend_dist / "index.html"))
+            # The asset names change on every build, so a cached index.html can
+            # keep the tablet on an old HMI after an update.
+            return FileResponse(
+                str(frontend_dist / "index.html"),
+                headers={"Cache-Control": "no-store, must-revalidate"},
+            )
 
     return app
 
