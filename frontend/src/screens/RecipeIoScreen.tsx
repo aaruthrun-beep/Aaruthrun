@@ -143,7 +143,7 @@ function defaultParamsForAction(action: string, axesKeys: string[], outputKeys: 
 }
 
 export const RecipeIoScreen: React.FC = () => {
-  const { telemetry, config, role, engineerPin, refreshRecipe, pushFeedback, apiCall } = useHmi();
+  const { telemetry, config, role, refreshRecipe, pushFeedback, apiCall } = useHmi();
   const isEngineer = role === "ENGINEER";
 
   const [subTab, setSubTab] = useState<"programs" | "io">("programs");
@@ -395,7 +395,7 @@ export const RecipeIoScreen: React.FC = () => {
     try {
       const res = await apiCall<{ ok: boolean; lines: string[]; error?: string }>(
         `/diagnostics/serial/${serialCtrl}`,
-        { method: "POST", body: { command: rawCmd.trim(), pin: engineerPin } }
+        { method: "POST", body: { command: rawCmd.trim() } }
       );
       setRawReply(res.lines.join(" | ") || (res.ok ? "ok" : res.error || "ERR"));
       setRawCmd("");

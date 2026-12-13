@@ -61,7 +61,9 @@ class AckAlarmReq(BaseModel):
 
 
 class ClearSimReq(BaseModel):
-    pin: str | None = None
+    """Kept so an old client that still sends a body does not get a 422."""
+
+    pass
 
 
 class CreateRecipeReq(BaseModel):
@@ -120,7 +122,6 @@ class VisionSampleReq(BaseModel):
 
 class RawSerialReq(BaseModel):
     command: str = Field(..., min_length=1)
-    pin: str
 
 
 class SimEstopReq(BaseModel):
@@ -653,8 +654,6 @@ async def clear_sim_production(
     req: ClearSimReq | None = None,
     engine: MachineEngine = Depends(get_engine),
 ) -> dict[str, Any]:
-    if req and req.pin is not None and req.pin != engine.cfg.machine.engineer_pin:
-        raise HTTPException(status_code=403, detail="Engineer PIN required to clear simulation records")
     res = engine.clear_sim_counts()
     engine.logger.log_event("INFO", "production", "CLEAR_SIM", f"Cleared {res['deleted']} simulation records")
     return {"ok": True, **res}
@@ -756,8 +755,8 @@ async def send_raw_serial(
     req: RawSerialReq,
     engine: MachineEngine = Depends(get_engine),
 ) -> dict[str, Any]:
-    if req.pin != engine.cfg.machine.engineer_pin:
-        raise HTTPException(status_code=403, detail="Engineer PIN required for raw serial console")
+    # One access level: the HMI has no Operator/Engineer switch, so no PIN here.
+    # The cycle guard stays, so motion cannot be started from a console command.
     if engine.state in (MachineState.RUNNING, MachineState.PAUSED):
         raise HTTPException(status_code=409, detail="Stop automatic cycle before sending raw serial commands")
     ctrl = {"marlin": engine.marlin, "grbl": engine.grbl, "uno_q": engine.uno_q}[controller]

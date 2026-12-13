@@ -1,7 +1,6 @@
 import React from "react";
 import { ActionStrip } from "./components/ActionStrip";
 import { NavRail } from "./components/NavRail";
-import { PinModal } from "./components/PinModal";
 import { TopBar } from "./components/TopBar";
 import { AlarmsScreen } from "./screens/AlarmsScreen";
 import { AutoScreen } from "./screens/AutoScreen";
@@ -62,7 +61,6 @@ const ScreenHost: React.FC = () => {
 
       <ActionStrip />
       <NavRail />
-      <PinModal />
     </div>
   );
 };

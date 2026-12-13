@@ -7,7 +7,7 @@ import { IconBell } from "./Icons";
  * The classic top bar is kept in App.tsx and shows in the ?ui=classic view.
  */
 export const FriendlyTopBar: React.FC = () => {
-  const { telemetry, wsConnected, role, requestEngineerUnlock, lockOperator, setScreen } = useHmi();
+  const { telemetry, wsConnected, setScreen } = useHmi();
   const { machine, alarms } = telemetry;
 
   const alarmCount = (alarms || []).length;
@@ -48,14 +48,6 @@ export const FriendlyTopBar: React.FC = () => {
             {unacked > 0 ? `${unacked} new` : `${alarmCount} open`}
           </button>
         )}
-
-        <button
-          className="fri-chip"
-          onClick={() => (role === "ENGINEER" ? lockOperator() : requestEngineerUnlock())}
-          title="Change the access level"
-        >
-          {role === "ENGINEER" ? "Engineer" : "Operator"}
-        </button>
 
         <a className="fri-chip" href="?ui=classic" title="Open the classic screen">
           Classic view

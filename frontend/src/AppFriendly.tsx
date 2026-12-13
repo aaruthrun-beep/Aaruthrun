@@ -2,7 +2,6 @@ import React from "react";
 import { ActionStrip } from "./components/ActionStrip";
 import { FriendlyNav } from "./components/FriendlyNav";
 import { FriendlyTopBar } from "./components/FriendlyTopBar";
-import { PinModal } from "./components/PinModal";
 import { AlarmsScreen } from "./screens/AlarmsScreen";
 import { AutoScreen } from "./screens/AutoScreen";
 import { HomeScreen } from "./screens/HomeScreen";
@@ -65,7 +64,6 @@ const FriendlyHost: React.FC = () => {
 
       <ActionStrip />
       <FriendlyNav />
-      <PinModal />
     </div>
   );
 };

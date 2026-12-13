@@ -313,4 +313,12 @@ class SerialController(Controller):
             raise ControllerError(f"{self.name} is not READY (status={self.status.value})")
         fut: asyncio.Future[Response] = asyncio.get_running_loop().create_future()
         await self._cmd_queue.put(PendingCmd(cmd=cmd.strip(), timeout=timeout, future=fut))
-        return await fut
+        # The worker bounds its own wait, but it can be busy behind a long or
+        # stuck command. Cap the queue wait too, or an API call hangs forever.
+        try:
+            return await asyncio.wait_for(fut, timeout=max(1.0, timeout) + 10.0)
+        except asyncio.TimeoutError:
+            fut.cancel()
+            raise ControllerError(
+                f"{self.name} did not run '{cmd}' in time (queue busy)"
+            ) from None

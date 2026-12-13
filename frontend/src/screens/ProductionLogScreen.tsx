@@ -20,7 +20,7 @@ interface ProdRecord {
 }
 
 export const ProductionLogScreen: React.FC = () => {
-  const { telemetry, role, engineerPin, pushFeedback, apiCall } = useHmi();
+  const { telemetry, role, pushFeedback, apiCall } = useHmi();
   const isEngineer = role === "ENGINEER";
 
   const [records, setRecords] = useState<ProdRecord[]>([]);
@@ -74,7 +74,6 @@ export const ProductionLogScreen: React.FC = () => {
     try {
       const res = await apiCall<{ deleted: number }>("/production/clear-sim", {
         method: "POST",
-        body: { pin: engineerPin },
       });
       setConfirmClearSim(false);
       await load();

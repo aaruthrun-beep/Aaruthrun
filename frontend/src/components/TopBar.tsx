@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useHmi } from "../store/hmiStore";
 import { formatDateTime } from "../utils/format";
-import { IconBell, IconLock } from "./Icons";
+import { IconBell } from "./Icons";
 
 const STATE_LABELS: Record<string, string> = {
   BOOT: "Starting",
@@ -18,7 +18,7 @@ const STATE_LABELS: Record<string, string> = {
 type CtrlKey = "marlin" | "grbl" | "camera";
 
 export const TopBar: React.FC = () => {
-  const { telemetry, wsConnected, role, requestEngineerUnlock, lockOperator, setScreen } = useHmi();
+  const { telemetry, wsConnected, setScreen } = useHmi();
   const [clockText, setClockText] = useState(() => formatDateTime(new Date()));
   const [openCtrl, setOpenCtrl] = useState<CtrlKey | null>(null);
 
@@ -145,15 +145,6 @@ export const TopBar: React.FC = () => {
           >
             <IconBell size={15} />
             <span className="mono">{activeAlarms.length}</span>
-          </button>
-
-          <button
-            onClick={() => (role === "ENGINEER" ? lockOperator() : requestEngineerUnlock())}
-            className={role === "ENGINEER" ? "btn-primary" : ""}
-            style={{ minHeight: "30px", minWidth: "0", padding: "2px 8px", fontSize: "13px" }}
-          >
-            <IconLock size={13} />
-            <span>{role === "ENGINEER" ? "Engineer" : "Operator"}</span>
           </button>
 
           <span

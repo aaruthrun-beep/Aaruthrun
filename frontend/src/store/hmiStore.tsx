@@ -270,13 +270,8 @@ interface HmiContextValue {
   wsConnected: boolean;
   screen: ScreenId;
   setScreen: (s: ScreenId) => void;
-  role: "OPERATOR" | "ENGINEER";
-  engineerPin: string;
-  requestEngineerUnlock: () => void;
-  lockOperator: () => void;
-  showPinModal: boolean;
-  closePinModal: () => void;
-  verifyPin: (pin: string) => Promise<void>;
+  /** One access level: the HMI has no Operator/Engineer switch and no PIN. */
+  role: "ENGINEER";
   config: MachineConfigData | null;
   tbdItems: TbdItem[];
   recipe: Recipe | null;
@@ -305,9 +300,7 @@ export const HmiProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [telemetry, setTelemetry] = useState<TelemetryState>(INITIAL_STATE);
   const [wsConnected, setWsConnected] = useState(false);
   const [screen, setScreen] = useState<ScreenId>("overview");
-  const [role, setRole] = useState<"OPERATOR" | "ENGINEER">("OPERATOR");
-  const [engineerPin, setEngineerPin] = useState("");
-  const [showPinModal, setShowPinModal] = useState(false);
+  const role = "ENGINEER" as const;
   const [config, setConfig] = useState<MachineConfigData | null>(null);
   const [tbdItems, setTbdItems] = useState<TbdItem[]>([]);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
@@ -488,26 +481,6 @@ export const HmiProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [refreshConfig]);
 
-  const verifyPin = useCallback(
-    async (pin: string) => {
-      await apiCall("/auth/verify-pin", { method: "POST", body: { pin } });
-      setRole("ENGINEER");
-      setEngineerPin(pin);
-      setShowPinModal(false);
-      pushFeedback("ok", "Engineer mode unlocked");
-    },
-    [apiCall, pushFeedback]
-  );
-
-  const lockOperator = useCallback(() => {
-    setRole("OPERATOR");
-    setEngineerPin("");
-    pushFeedback("warn", "Returned to Operator access level");
-  }, [pushFeedback]);
-
-  const requestEngineerUnlock = useCallback(() => setShowPinModal(true), []);
-  const closePinModal = useCallback(() => setShowPinModal(false), []);
-
   const contextValue = useMemo<HmiContextValue>(
     () => ({
       telemetry,
@@ -515,12 +488,6 @@ export const HmiProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       screen,
       setScreen,
       role,
-      engineerPin,
-      requestEngineerUnlock,
-      lockOperator,
-      showPinModal,
-      closePinModal,
-      verifyPin,
       config,
       tbdItems,
       recipe,
@@ -544,12 +511,6 @@ export const HmiProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       wsConnected,
       screen,
       role,
-      engineerPin,
-      requestEngineerUnlock,
-      lockOperator,
-      showPinModal,
-      closePinModal,
-      verifyPin,
       config,
       tbdItems,
       recipe,

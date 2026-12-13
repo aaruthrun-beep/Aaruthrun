@@ -390,11 +390,8 @@ def test_diagnostics_vision_endpoints_and_spa_bundle(tmp_path: Path) -> None:
         assert list(diag["inputs"].keys()) == ["estop"]
         assert len(diag["tbd_items"]) > 0
 
-        assert (
-            client.post("/diagnostics/serial/marlin", json={"command": "M114", "pin": "bad"}).status_code
-            == 403
-        )
-        raw_ok = client.post("/diagnostics/serial/marlin", json={"command": "M114", "pin": "1234"})
+        # One access level: the raw console takes a command without a PIN.
+        raw_ok = client.post("/diagnostics/serial/marlin", json={"command": "M114"})
         assert raw_ok.status_code == 200
         assert raw_ok.json()["ok"] is True
         assert client.get("/logs").status_code == 200
