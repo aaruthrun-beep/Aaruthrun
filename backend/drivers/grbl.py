@@ -176,6 +176,19 @@ class GrblController(SerialController):
         self._wco: dict[str, float] = {}
         self._pins: str = ""
         self._status_event = asyncio.Event()
+        # The 500 ms status poll is not logged line by line, or the console would
+        # flood. One request and one reply per second still show the link is
+        # alive, and a reply without its request is visible too (separate clocks).
+        self._poll_tx_ts: float = 0.0
+        self._poll_rx_ts: float = 0.0
+
+    def _log_poll(self, direction: str, line: str) -> None:
+        now = time.time()
+        field = "_poll_rx_ts" if direction.startswith("RX") else "_poll_tx_ts"
+        if now - getattr(self, field) < 1.0:
+            return
+        setattr(self, field, now)
+        self._log(direction, line)
 
     def is_moving(self) -> bool:
         return self._grbl_state in ("Run", "Home", "Jog")
@@ -231,7 +244,9 @@ class GrblController(SerialController):
             self._writer.write(byte_cmd)
             await self._writer.drain()
             self.tx_count += 1
-            if byte_cmd != b"?":
+            if byte_cmd == b"?":
+                self._log_poll("TX-RT", "?")
+            else:
                 label = repr(byte_cmd) if byte_cmd == b"\x18" else byte_cmd.decode("ascii", errors="replace")
                 self._log("TX-RT", label)
         except Exception as exc:
@@ -260,6 +275,7 @@ class GrblController(SerialController):
 
             # 1. Status report <Idle|MPos:...|FS:...>
             if line.startswith("<") and line.endswith(">"):
+                self._log_poll("RX-ST", line)
                 parsed = parse_grbl_status(line, self._wco)
                 if parsed:
                     self._grbl_state = parsed["state"]

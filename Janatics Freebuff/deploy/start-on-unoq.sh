@@ -29,10 +29,13 @@ kill_pidfile() {
   pid="$(cat "$1" 2>/dev/null || true)"
   rm -f "$1"
   [ -n "$pid" ] || return 0
-  # Trust the pid only while its command line names this tree. The cwd is not
-  # used: a service started over adb keeps the adb cwd, and a reused pid from
-  # another program cannot carry our path in its argv.
-  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "$ROOT" || return 0
+  # Trust the pid only while it names this tree, in its command line (the
+  # bridge uses an absolute path) or in its working directory (the HMI runs
+  # `python3 -m uvicorn backend.main:app`, so its argv has no path at all).
+  if ! tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "$ROOT" \
+     && [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" != "$ROOT" ]; then
+    return 0
+  fi
   kill "$pid" 2>/dev/null || return 0
   for _ in 1 2 3; do
     kill -0 "$pid" 2>/dev/null || return 0
@@ -41,9 +44,26 @@ kill_pidfile() {
   kill -9 "$pid" 2>/dev/null || true
 }
 
+# The HMI is found by its working directory, not by the pid file: the file is
+# lost when the backend is started by hand, and then --restart silently left
+# the old code running (two backends also fight over the serial port).
+stop_hmi() {
+  for pid in $(pgrep -f "uvicorn backend.main:app" 2>/dev/null); do
+    [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$ROOT" ] || continue
+    kill "$pid" 2>/dev/null || continue
+    for _ in 1 2 3 4 5; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+    echo "hmi stopped pid=$pid"
+  done
+  rm -f "$LOG/hmi.pid"
+}
+
 if [ "${1:-}" = "--restart" ]; then
   kill_pidfile "$LOG/bridge.pid"
-  kill_pidfile "$LOG/hmi.pid"
+  stop_hmi
 fi
 
 # --- 7-axis stepper bridge (GRBL over TCP -> Mega serial / UNO Q MCU) ------
@@ -65,6 +85,14 @@ fi
 sleep 1
 
 # --- HMI backend (serves the built React HMI + WebSocket) -----------------
+# A second backend that lost the race for :8000 keeps its own GRBL connection
+# and steals serial lines from the one the browser talks to, so kill it first.
+for pid in $(pgrep -f "uvicorn backend.main:app" 2>/dev/null); do
+  if ! ss -ltnp 2>/dev/null | grep -q "pid=$pid,"; then
+    kill -9 "$pid" 2>/dev/null && echo "killed stale hmi pid=$pid"
+  fi
+done
+
 if listening ":8000"; then
   echo "hmi already running"
 else

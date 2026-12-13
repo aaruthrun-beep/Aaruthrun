@@ -34,6 +34,7 @@ BAUD = int(sys.argv[3]) if len(sys.argv) > 3 else 115200
 
 _lock = threading.Lock()
 _ser = None
+_current_conn = None  # only this client may read and write the serial port
 _fail_logged = False
 _ino = None  # inode of the tty when it was opened, to spot a re-enumeration
 _last_open_ts = 0.0  # no reopen sooner than this, or the reset loop returns
@@ -130,68 +131,80 @@ SILENT_REOPEN_S = 30.0
 
 def pump_serial_to_client(conn):
     """Copy board -> HMI. Returns when the client goes away."""
+    global _current_conn
     empty = 0
     odd = 0
     sent = 0
     reset_sent = False
     last_report = time.time()
     last_data = time.time()
-    while True:
-        ser = open_serial()
-        if ser is None:
-            time.sleep(2.0)
-            continue
-        try:
-            data = ser.read(512)
-        except Exception as exc:
-            # This CDC port often reports "ready to read but returned no data"
-            # for a moment, e.g. right after the board resets on open. Treat a
-            # few in a row as noise; only a long run means the port is gone.
-            odd += 1
-            if odd < 50:
-                time.sleep(0.01)
+    try:
+        while True:
+            if conn is not _current_conn:
+                return
+            ser = open_serial()
+            if ser is None:
+                time.sleep(2.0)
                 continue
-            drop_serial(exc)
-            return
-        odd = 0
-        if data:
-            sent += len(data)
-            last_data = time.time()
-            reset_sent = False
             try:
-                conn.sendall(data)
-            except Exception:
+                data = ser.read(512)
+            except Exception as exc:
+                # This CDC port often reports "ready to read but returned no data"
+                # for a moment, e.g. right after the board resets on open. Treat a
+                # few in a row as noise; only a long run means the port is gone.
+                odd += 1
+                if odd < 50:
+                    time.sleep(0.01)
+                    continue
+                drop_serial(exc)
                 return
-        else:
-            empty += 1
-            silent = time.time() - last_data
-            # Long silence plus a different tty means the board came back as a
-            # new device and this handle is stale. Drop it so the HMI reconnects.
-            if silent > 20.0 and port_changed():
-                drop_serial("device re-enumerated")
-                return
-            if silent > SILENT_RESET_S and not reset_sent:
-                print("no answer for %.0fs, sending a soft reset" % silent, flush=True)
+            odd = 0
+            if data:
+                sent += len(data)
+                last_data = time.time()
+                reset_sent = False
                 try:
-                    with _lock:
-                        ser.write(b"\x18")
-                        ser.flush()
-                except Exception as exc:
-                    drop_serial(exc)
+                    conn.sendall(data)
+                except Exception:
                     return
-                reset_sent = True
-            elif silent > SILENT_REOPEN_S:
-                drop_serial("no answer for %.0fs" % silent)
-                return
-        now = time.time()
-        if now - last_report >= 5.0:
-            print("pump: sent=%d empty=%d" % (sent, empty), flush=True)
-            last_report = now
+            else:
+                empty += 1
+                silent = time.time() - last_data
+                # Long silence plus a different tty means the board came back as
+                # a new device and this handle is stale. Drop it so the HMI
+                # reconnects.
+                if silent > 20.0 and port_changed():
+                    drop_serial("device re-enumerated")
+                    return
+                if silent > SILENT_RESET_S and not reset_sent:
+                    print("no answer for %.0fs, sending a soft reset" % silent, flush=True)
+                    try:
+                        with _lock:
+                            ser.write(b"\x18")
+                            ser.flush()
+                    except Exception as exc:
+                        drop_serial(exc)
+                        return
+                    reset_sent = True
+                elif silent > SILENT_REOPEN_S:
+                    drop_serial("no answer for %.0fs" % silent)
+                    return
+            now = time.time()
+            if now - last_report >= 5.0:
+                print("pump: sent=%d empty=%d" % (sent, empty), flush=True)
+                last_report = now
+    finally:
+        # Free the port for the next client, but only if this one still owned it.
+        if _current_conn is conn:
+            _current_conn = None
+            print("client closed", flush=True)
 
 
 def pump_client_to_serial(conn):
     """Copy HMI -> board. Returns when the client goes away."""
     while True:
+        if conn is not _current_conn:
+            return
         try:
             data = conn.recv(512)
         except Exception:
@@ -217,33 +230,25 @@ def serve():
     srv.bind(("127.0.0.1", TCP_PORT))
     srv.listen(4)
     print("proxy %s <-> 127.0.0.1:%d @ %d" % (PORT, TCP_PORT, BAUD), flush=True)
-    previous = None
+    global _current_conn
     while True:
         conn, _addr = srv.accept()
-        # One serial port, one owner: a second client would steal bytes from the
-        # first, so the newest client wins and the old socket is closed.
-        if previous is not None:
-            print("new client: closing the old one", flush=True)
+        # One serial port, one owner. A second client would steal bytes from the
+        # first, and killing the owner makes the HMI reconnect in a loop, so a
+        # newcomer is refused while the owner is still running.
+        if _current_conn is not None:
+            print("second client refused", flush=True)
             try:
-                previous.shutdown(socket.SHUT_RDWR)
+                conn.close()
             except Exception:
                 pass
-            try:
-                previous.close()
-            except Exception:
-                pass
-        previous = conn
+            continue
+        _current_conn = conn
         print("client connected", flush=True)
         t1 = threading.Thread(target=pump_serial_to_client, args=(conn,), daemon=True)
         t2 = threading.Thread(target=pump_client_to_serial, args=(conn,), daemon=True)
         t1.start()
         t2.start()
-        t1.join()
-        try:
-            conn.close()
-        except Exception:
-            pass
-        print("client closed", flush=True)
 
 
 if __name__ == "__main__":
