@@ -359,8 +359,18 @@ def detect_balls_metallic(
     blobs: list[tuple[int, float, float]] = []
     for idx in range(1, num_labels):
         area = int(stats[idx, cv2.CC_STAT_AREA])
-        if min_area <= area <= max_area:
-            blobs.append((area, float(centroids[idx][0]), float(centroids[idx][1])))
+        if not (min_area <= area <= max_area):
+            continue
+        # A ball is round and fills its box. A shine on the blue ring is a long
+        # thin streak, and that is what used to be counted as a ball.
+        bw = int(stats[idx, cv2.CC_STAT_WIDTH])
+        bh = int(stats[idx, cv2.CC_STAT_HEIGHT])
+        if bw > 0 and bh > 0:
+            aspect = max(bw, bh) / float(min(bw, bh))
+            fill = area / float(bw * bh)
+            if aspect > 2.0 or fill < 0.40:
+                continue
+        blobs.append((area, float(centroids[idx][0]), float(centroids[idx][1])))
 
     # Prioritize larger specular blobs when deduplicating angularly close detections.
     blobs.sort(key=lambda item: item[0], reverse=True)

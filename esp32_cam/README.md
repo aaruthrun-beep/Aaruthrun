@@ -34,8 +34,10 @@ The camera in use was flashed from this PC on COM15 and joined `CMF`:
 - board model: `AI_THINKER_ESP32CAM`, sensor OV2640
 - stream: `http://10.123.4.97:81/stream`
 
-The board config already holds this address. The hotspot can give a different
-address after a restart, so read the serial port again if the picture stops.
+The sketch sets this address itself (`USE_STATIC_IP` 1), so the hotspot can
+never change it. Gateway and DNS are `10.123.4.5`. If another device ever takes
+`.97`, change `CAM_IP` in the sketch and the same address in the HMI vision
+config.
 
 ## Steady picture, no flicker
 

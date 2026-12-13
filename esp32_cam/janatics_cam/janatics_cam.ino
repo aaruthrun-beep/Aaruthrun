@@ -18,6 +18,17 @@
 const char *WIFI_SSID = "CMF";
 const char *WIFI_PASS = "123456789";
 
+// ---- fixed address ----
+// The HMI must always find the camera at one address, so no DHCP here.
+// 10.123.4.97 is the address this camera first got; the gateway of the CMF
+// network is 10.123.4.5. If the address is ever taken by another device,
+// change CAM_IP and set the same address in the HMI vision config.
+#define USE_STATIC_IP 1
+IPAddress CAM_IP(10, 123, 4, 97);
+IPAddress CAM_GW(10, 123, 4, 5);
+IPAddress CAM_MASK(255, 255, 255, 0);
+IPAddress CAM_DNS(10, 123, 4, 5);
+
 // ---- onboard flash LED (AI-Thinker: GPIO4, lit by HIGH) ----
 // It is the light for the bearing cell: the ring and the steel balls need it.
 #define FLASH_LED 4
@@ -211,10 +222,12 @@ static void startServer() {
   cfg.ctrl_port = 32768;
   cfg.max_uri_handlers = 8;
   httpd_handle_t server = nullptr;
-  if (httpd_start(&server, &cfg) != ESP_OK) {
-    Serial.println("server start on :81 failed");
+  esp_err_t started = httpd_start(&server, &cfg);
+  if (started != ESP_OK) {
+    Serial.printf("server start on :81 failed: %s\n", esp_err_to_name(started));
     return;
   }
+  Serial.println("server listening on :81");
   httpd_uri_t streamUri = {.uri = "/stream",
                            .method = HTTP_GET,
                            .handler = streamHandler,
@@ -227,9 +240,10 @@ static void startServer() {
                         .method = HTTP_GET,
                         .handler = ledHandler,
                         .user_ctx = nullptr};
-  httpd_register_uri_handler(server, &streamUri);
-  httpd_register_uri_handler(server, &captureUri);
-  httpd_register_uri_handler(server, &ledUri);
+  Serial.printf("handlers: stream=%s capture=%s led=%s\n",
+                esp_err_to_name(httpd_register_uri_handler(server, &streamUri)),
+                esp_err_to_name(httpd_register_uri_handler(server, &captureUri)),
+                esp_err_to_name(httpd_register_uri_handler(server, &ledUri)));
 }
 
 void setup() {
@@ -243,6 +257,11 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  if (USE_STATIC_IP) {
+    if (!WiFi.config(CAM_IP, CAM_GW, CAM_MASK, CAM_DNS)) {
+      Serial.println("static address rejected, falling back to DHCP");
+    }
+  }
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.printf("joining Wi-Fi \"%s\"", WIFI_SSID);
   uint32_t t0 = millis();
@@ -264,8 +283,9 @@ void setup() {
   if (startCamera()) {
     pinMode(FLASH_LED, OUTPUT);
     digitalWrite(FLASH_LED, LED_ON ? HIGH : LOW);
-    Serial.printf("CAMERA READY  model=%s  light=%d  stream=http://%s:81/stream\n",
-                  ACTIVE_MODEL, LED_ON ? 1 : 0, WiFi.localIP().toString().c_str());
+    Serial.printf("CAMERA READY  model=%s  light=%d  ip=%s  fixed=%d  stream=http://%s:81/stream\n",
+                  ACTIVE_MODEL, LED_ON ? 1 : 0, WiFi.localIP().toString().c_str(),
+                  USE_STATIC_IP ? 1 : 0, WiFi.localIP().toString().c_str());
     startServer();
   } else {
     Serial.println("CAMERA INIT FAILED on every pin map.");
