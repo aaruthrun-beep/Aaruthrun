@@ -121,11 +121,19 @@ def drop_serial(reason):
         print("serial lost: %s" % reason, flush=True)
 
 
+# The Mega sometimes keeps the port open and stops answering. GRBL always
+# answers the 500 ms status poll, so a long silence means it is stuck. A soft
+# reset wakes it; if that fails, the port is reopened (which resets the board).
+SILENT_RESET_S = 10.0
+SILENT_REOPEN_S = 30.0
+
+
 def pump_serial_to_client(conn):
     """Copy board -> HMI. Returns when the client goes away."""
     empty = 0
     odd = 0
     sent = 0
+    reset_sent = False
     last_report = time.time()
     last_data = time.time()
     while True:
@@ -149,16 +157,31 @@ def pump_serial_to_client(conn):
         if data:
             sent += len(data)
             last_data = time.time()
+            reset_sent = False
             try:
                 conn.sendall(data)
             except Exception:
                 return
         else:
             empty += 1
+            silent = time.time() - last_data
             # Long silence plus a different tty means the board came back as a
             # new device and this handle is stale. Drop it so the HMI reconnects.
-            if time.time() - last_data > 20.0 and port_changed():
+            if silent > 20.0 and port_changed():
                 drop_serial("device re-enumerated")
+                return
+            if silent > SILENT_RESET_S and not reset_sent:
+                print("no answer for %.0fs, sending a soft reset" % silent, flush=True)
+                try:
+                    with _lock:
+                        ser.write(b"\x18")
+                        ser.flush()
+                except Exception as exc:
+                    drop_serial(exc)
+                    return
+                reset_sent = True
+            elif silent > SILENT_REOPEN_S:
+                drop_serial("no answer for %.0fs" % silent)
                 return
         now = time.time()
         if now - last_report >= 5.0:
@@ -194,8 +217,22 @@ def serve():
     srv.bind(("127.0.0.1", TCP_PORT))
     srv.listen(4)
     print("proxy %s <-> 127.0.0.1:%d @ %d" % (PORT, TCP_PORT, BAUD), flush=True)
+    previous = None
     while True:
         conn, _addr = srv.accept()
+        # One serial port, one owner: a second client would steal bytes from the
+        # first, so the newest client wins and the old socket is closed.
+        if previous is not None:
+            print("new client: closing the old one", flush=True)
+            try:
+                previous.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                previous.close()
+            except Exception:
+                pass
+        previous = conn
         print("client connected", flush=True)
         t1 = threading.Thread(target=pump_serial_to_client, args=(conn,), daemon=True)
         t2 = threading.Thread(target=pump_client_to_serial, args=(conn,), daemon=True)
