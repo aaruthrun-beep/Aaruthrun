@@ -96,6 +96,19 @@ def open_serial():
         return None
 
 
+def port_changed():
+    """True when the tty behind the name is not the one this proxy opened.
+
+    A stale handle keeps answering with empty reads and no error when the board
+    re-enumerates on USB, so the handle itself never tells us it is dead.
+    """
+    path = _current_port()
+    try:
+        return not os.path.exists(path) or os.stat(path).st_ino != _ino
+    except OSError:
+        return True
+
+
 def drop_serial(reason):
     global _ser
     with _lock:
@@ -114,6 +127,7 @@ def pump_serial_to_client(conn):
     odd = 0
     sent = 0
     last_report = time.time()
+    last_data = time.time()
     while True:
         ser = open_serial()
         if ser is None:
@@ -134,12 +148,18 @@ def pump_serial_to_client(conn):
         odd = 0
         if data:
             sent += len(data)
+            last_data = time.time()
             try:
                 conn.sendall(data)
             except Exception:
                 return
         else:
             empty += 1
+            # Long silence plus a different tty means the board came back as a
+            # new device and this handle is stale. Drop it so the HMI reconnects.
+            if time.time() - last_data > 20.0 and port_changed():
+                drop_serial("device re-enumerated")
+                return
         now = time.time()
         if now - last_report >= 5.0:
             print("pump: sent=%d empty=%d" % (sent, empty), flush=True)
