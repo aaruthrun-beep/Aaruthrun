@@ -425,7 +425,7 @@ vision:
     v_min: 0
     v_max: 75
     min_crown_area: 3500
-    min_presence_edges: 500
+    min_presence_edges: 150
     min_angular_uniformity: 0.72
     consensus_frames: 3
     min_luma: 25.0

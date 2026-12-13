@@ -18,6 +18,11 @@
 const char *WIFI_SSID = "CMF";
 const char *WIFI_PASS = "123456789";
 
+// ---- onboard flash LED (AI-Thinker: GPIO4, lit by HIGH) ----
+// It is the light for the bearing cell: the ring and the steel balls need it.
+#define FLASH_LED 4
+static bool LED_ON = true;
+
 // ---- camera pin maps ----
 struct PinMap {
   const char *name;
@@ -110,6 +115,12 @@ static bool startCamera() {
                   : s->id.PID == OV3660_PID ? "OV3660"
                   : s->id.PID == OV5640_PID ? "OV5640"
                                             : "unknown");
+    // A little less auto exposure, so the bright steel balls keep their shape
+    // and do not turn into one white blob under the flash LED.
+    s->set_brightness(s, 0);
+    s->set_ae_level(s, -1);
+    // The balls are small. More edge sharpness keeps them apart from the ring.
+    s->set_sharpness(s, 2);
     return true;
   }
   return false;
@@ -162,6 +173,24 @@ static esp_err_t captureHandler(httpd_req_t *req) {
   return res;
 }
 
+// GET /led?on=1 or /led?on=0 turns the light on or off. No parameter reports it.
+static esp_err_t ledHandler(httpd_req_t *req) {
+  char query[32];
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char value[8];
+    if (httpd_query_key_value(query, "on", value, sizeof(value)) == ESP_OK) {
+      LED_ON = (value[0] == '1' || value[0] == 't');
+      digitalWrite(FLASH_LED, LED_ON ? HIGH : LOW);
+      Serial.printf("light %s\n", LED_ON ? "ON" : "OFF");
+    }
+  }
+  char body[32];
+  snprintf(body, sizeof(body), "{\"on\":%d}", LED_ON ? 1 : 0);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
 static void startServer() {
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.server_port = 81;
@@ -180,14 +209,23 @@ static void startServer() {
                             .method = HTTP_GET,
                             .handler = captureHandler,
                             .user_ctx = nullptr};
+  httpd_uri_t ledUri = {.uri = "/led",
+                        .method = HTTP_GET,
+                        .handler = ledHandler,
+                        .user_ctx = nullptr};
   httpd_register_uri_handler(server, &streamUri);
   httpd_register_uri_handler(server, &captureUri);
+  httpd_register_uri_handler(server, &ledUri);
 }
 
 void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nJANATICS camera node");
+
+  // Light the cell before the first frame, so the ring and the balls are seen.
+  pinMode(FLASH_LED, OUTPUT);
+  digitalWrite(FLASH_LED, HIGH);
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
@@ -208,9 +246,12 @@ void setup() {
   }
 
   Serial.println("trying camera pin maps:");
+  // The camera pin maps move GPIO4, so light the LED again after the camera up.
   if (startCamera()) {
-    Serial.printf("CAMERA READY  model=%s  stream=http://%s:81/stream\n",
-                  ACTIVE_MODEL, WiFi.localIP().toString().c_str());
+    pinMode(FLASH_LED, OUTPUT);
+    digitalWrite(FLASH_LED, LED_ON ? HIGH : LOW);
+    Serial.printf("CAMERA READY  model=%s  light=%d  stream=http://%s:81/stream\n",
+                  ACTIVE_MODEL, LED_ON ? 1 : 0, WiFi.localIP().toString().c_str());
     startServer();
   } else {
     Serial.println("CAMERA INIT FAILED on every pin map.");

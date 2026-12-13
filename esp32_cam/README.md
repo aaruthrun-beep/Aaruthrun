@@ -82,6 +82,25 @@ address after a restart, so read the serial port again if the picture stops.
    `"camera": {"status": "READY", ...}` and `frame_count` grows. Before this,
    the status is `ERROR` with `Camera stream URL is still a placeholder`.
 
+## The onboard light
+
+The flash LED on GPIO4 is the light for the bearing cell. The sketch turns it
+on at boot, so the ring and the steel balls are lit before the first frame. It
+is also sharper now (`set_sharpness` 2), which keeps the small balls apart from
+the ring.
+
+Control it over the network:
+
+```bash
+curl http://<camera-ip>:81/led          # {"on":1}
+curl 'http://<camera-ip>:81/led?on=0'   # light off
+curl 'http://<camera-ip>:81/led?on=1'   # light on
+```
+
+Only one client can use the camera at a time: while the HMI reads `/stream`, a
+`/capture` or `/led` call is refused. Read a still from the HMI with
+`/vision/latest.jpg` instead.
+
 ## Power
 
 The camera needs a stable 5 V at about 0.5 A. A weak supply gives brownout

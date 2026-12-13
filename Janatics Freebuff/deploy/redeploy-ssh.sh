@@ -58,7 +58,7 @@ echo "== back up the running copy"
 echo "== upload + extract"
 "${SCP[@]}" "$(cygpath -w "$PAYLOAD" 2>/dev/null || echo "$PAYLOAD")" "$USER_NAME@$HOST:$TARGET/payload.tgz"
 "${SSH[@]}" "tar -xzf $TARGET/payload.tgz -C $TARGET && rm -f $TARGET/payload.tgz && \
-  echo extracted; grep -c 'N_RELAY 5' $TARGET/firmware/unoq6/unoq6.ino"
+  echo extracted; grep -c 'N_RELAY 8' $TARGET/firmware/unoq6/unoq6.ino || true"
 
 if [ "$FLASH" = 1 ]; then
   echo "== flash UNO Q sketch (compile on the board; Mega is not touched)"

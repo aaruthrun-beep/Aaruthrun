@@ -18,7 +18,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from backend.core.config import REPO_ROOT, VisionConfig
+from backend.core.config import REPO_ROOT, VisionConfig, VisionRoiConfig
 
 # Ensure existing bearing_vision package at repo root is importable
 if str(REPO_ROOT) not in sys.path:
@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 from bearing_vision.bearing_cv import (  # noqa: E402
     BALL_MODE_METALLIC,
     analyze_bearing,
+    auto_center_roi,
 )
 
 
@@ -119,6 +120,7 @@ class PresenceCheck(VisionCheck):
         lighting = lighting_status(luma, cfg)
         expected_balls = cfg.thresholds.expected_ball_count
         min_edges = cfg.thresholds.min_presence_edges
+        ring_ok = bool(analysis.get("ring_present"))
         edges_ok = edge_count >= min_edges
         balls_ok = len(balls) == expected_balls
         lighting_ok = lighting == "OK"
@@ -126,6 +128,9 @@ class PresenceCheck(VisionCheck):
         # Report detected ball count as primary value when ring edges are present, else 0
         reported_value = float(len(balls)) if edges_ok else 0.0
         detail = f"balls={len(balls)}/{expected_balls}, edges={edge_count} (min {min_edges})"
+        ring = analysis.get("ring")
+        if ring:
+            detail += f", ring={'found' if ring_ok else 'missing'} r={ring.get('r')}"
         if not lighting_ok:
             detail += f", lighting={lighting} (luma={luma:.0f})"
         return CheckResult(
@@ -322,7 +327,11 @@ def format_debug_line(checks: list[CheckResult], verdict: str, raw_metrics: dict
     )
     extra = ""
     if raw_metrics:
-        extra = f" | balls={raw_metrics.get('ball_count', 0)} crown={raw_metrics.get('crown_area', 0)}px"
+        extra = (
+            f" | balls={raw_metrics.get('ball_count', 0)} crown={raw_metrics.get('crown_area', 0)}px"
+            f" ring={'FOUND' if raw_metrics.get('ring_found') else 'MISSING'}"
+            f" r={raw_metrics.get('ring_radius', 0)}"
+        )
     return f"VERDICT={verdict}{extra} | {parts}"
 
 
@@ -335,6 +344,27 @@ class VisionPipeline:
             EngagementCheck(),
             OrientationCheck(),
         ]
+        # Smoothed position of the bearing ring. The camera does not move, so a
+        # ring that was found once stays usable when one frame is too soft.
+        self._ring: tuple[int, int, int] | None = None
+
+    def _locate_ring(self, frame: np.ndarray, cv_dict: dict[str, Any], cfg: VisionConfig) -> tuple[int, int, int, bool]:
+        """Fit a circle to the bearing ring; fall back to the configured ROI."""
+        cx, cy, r = auto_center_roi(frame, cv_dict)
+        if r:
+            if self._ring is None:
+                self._ring = (int(cx), int(cy), int(r))
+            else:
+                px, py, pr = self._ring
+                self._ring = (
+                    int(round(px + 0.5 * (cx - px))),
+                    int(round(py + 0.5 * (cy - py))),
+                    int(round(pr + 0.5 * (r - pr))),
+                )
+            return self._ring[0], self._ring[1], self._ring[2], True
+        if self._ring is not None:
+            return self._ring[0], self._ring[1], self._ring[2], True
+        return cfg.roi.cx, cfg.roi.cy, cfg.roi.r_outer, False
 
     def inspect(
         self,
@@ -344,8 +374,19 @@ class VisionPipeline:
         include_mask: bool = False,
     ) -> InspectionOutcome:
         cv_dict = build_bearing_cv_dict(cfg)
+        # Follow the ring, so a part that sits a little off centre is still seen.
+        cx, cy, r_out, ring_found = self._locate_ring(frame, cv_dict, cfg)
+        ratio = cfg.roi.r_inner / max(1, cfg.roi.r_outer)
+        r_in = max(4, int(round(r_out * ratio)))
+        cv_dict = {**cv_dict, "cx": cx, "cy": cy, "r_outer": int(r_out), "r_inner": r_in}
+        if ring_found:
+            cfg = cfg.model_copy(
+                update={"roi": VisionRoiConfig(cx=cx, cy=cy, r_inner=r_in, r_outer=int(r_out))}
+            )
         # Analyze without early exit so all 3 checks report diagnostic values for calibration UI
         analysis = analyze_bearing(frame, cv_dict, check_presence=False, include_ball_mask=include_mask)
+        analysis["ring_present"] = ring_found
+        analysis["ring"] = {"cx": cx, "cy": cy, "r": int(r_out), "found": ring_found}
         results = [chk.evaluate(frame, analysis, cfg) for chk in self.checks]
         verdict = "PASS" if all(r.passed for r in results) else "FAIL"
         annotated = annotate_frame(frame, analysis, results, verdict, show_mask=include_mask)
@@ -358,6 +399,9 @@ class VisionPipeline:
             "roi_luma": round(luma, 1),
             "lighting": lighting,
             "mode": "metallic" if cv_dict["ball_mode"] == BALL_MODE_METALLIC else "hough",
+            "ring_found": ring_found,
+            "ring_center": [cx, cy],
+            "ring_radius": int(r_out),
         }
         metrics["debug_line"] = format_debug_line(results, verdict, metrics)
         return InspectionOutcome(

@@ -52,12 +52,15 @@ def test_vision_pipeline_pass_and_defects(tmp_path: Path) -> None:
     assert em_out.verdict == "FAIL"
     assert {c.name: c for c in em_out.checks}["presence"].passed is False
 
-    # 6. Out-of-frame ROI fails gracefully without crashing
+    # 6. An ROI that points away from the part is corrected by the ring fit, so
+    # the same frame still passes instead of being reported empty.
     oof_cfg = cfg.model_copy(deep=True)
     oof_cfg.roi.cx = -500
     oof_cfg.roi.cy = -500
-    oof_out = pipeline.inspect(pass_frame, oof_cfg)
-    assert oof_out.verdict == "FAIL"
+    pipeline_2 = VisionPipeline()
+    oof_out = pipeline_2.inspect(pass_frame, oof_cfg)
+    assert oof_out.verdict == "PASS"
+    assert oof_out.raw_metrics["ring_found"] is True
 
     # 7. Mask overlay + lighting sanity checks (TOO_DARK / OVEREXPOSED)
     import numpy as np
