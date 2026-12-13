@@ -31,6 +31,10 @@ export const ManualScreen: React.FC = () => {
   const [selectedAxis, setSelectedAxis] = useState<string>("transfer_x");
   const [gotoTarget, setGotoTarget] = useState<string>("0");
   const [busy, setBusy] = useState(false);
+  // Every press is kept and sent in turn. A single request can take a second,
+  // so fast presses used to be dropped while the buttons were disabled.
+  const [jogQueue, setJogQueue] = useState(0);
+  const jogChain = useRef<Promise<void>>(Promise.resolve());
 
   const [programs, setPrograms] = useState<string[]>(["default"]);
   const [targetProg, setTargetProg] = useState<string>(telemetry.machine.recipe || "default");
@@ -76,18 +80,22 @@ export const ManualScreen: React.FC = () => {
   const selSpeedUnit = speedUnitLabel(selCfg?.units);
   const selBaseFeed = selCfg?.home_feed ?? 2400;
 
-  const jogAxis = async (axis: string, delta: number) => {
+  const jogAxis = (axis: string, delta: number) => {
     setSelectedAxis(axis);
     const axCfg = config?.axes[axis];
     const feed = Math.round((axCfg?.home_feed ?? 2400) * feedMult);
-    setBusy(true);
-    try {
-      await apiCall("/manual/jog", { method: "POST", body: { axis, delta, feed } });
-    } catch {
-      // handled
-    } finally {
-      setBusy(false);
-    }
+    setJogQueue((n) => n + 1);
+    jogChain.current = jogChain.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          await apiCall("/manual/jog", { method: "POST", body: { axis, delta, feed } });
+        } catch {
+          // handled
+        } finally {
+          setJogQueue((n) => Math.max(0, n - 1));
+        }
+      });
   };
 
   const goToPosition = async () => {
@@ -173,6 +181,7 @@ export const ManualScreen: React.FC = () => {
   };
 
   const disabled = !inManual || estopActive || busy;
+  const jogDisabled = !inManual || estopActive;
 
   // UNO Q relay (on/off) and PWM (0..100 %) channels, from machine.yaml.
   const relayOutputs = Object.entries(config?.outputs ?? {}).filter(([, o]) => o.kind === "relay");
@@ -241,6 +250,12 @@ export const ManualScreen: React.FC = () => {
             : inManual
             ? "Manual jog is active. Select a motor row to jog or command a target."
             : "Manual jog is off. Enable to move axes."}
+          {jogQueue > 0 && (
+            <strong className="mono" style={{ color: "var(--info)" }}>
+              {"  "}
+              {jogQueue} jog{jogQueue === 1 ? "" : "s"} still sending.
+            </strong>
+          )}
         </span>
 
         {canSwitchManual && (
@@ -399,7 +414,7 @@ export const ManualScreen: React.FC = () => {
 
                   {/* Neutral Jog - Button */}
                   <button
-                    disabled={disabled}
+                    disabled={jogDisabled}
                     onClick={(e) => {
                       e.stopPropagation();
                       jogAxis(name, -stepSize);
@@ -414,7 +429,7 @@ export const ManualScreen: React.FC = () => {
 
                   {/* Neutral Jog + Button */}
                   <button
-                    disabled={disabled}
+                    disabled={jogDisabled}
                     onClick={(e) => {
                       e.stopPropagation();
                       jogAxis(name, stepSize);
