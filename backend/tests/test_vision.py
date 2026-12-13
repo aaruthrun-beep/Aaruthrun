@@ -14,7 +14,7 @@ def test_vision_pipeline_pass_and_defects(tmp_path: Path) -> None:
     pipeline = VisionPipeline()
 
     # 1. Nominal PASS bearing (outer + inner ring, dark crown, 7 evenly spaced metallic balls)
-    pass_frame = synthesize_bearing_frame(cfg, defect="pass")
+    pass_frame = synthesize_bearing_frame(cfg, defect="pass", seed=7)
     pass_out = pipeline.inspect(pass_frame, cfg)
     assert pass_out.verdict == "PASS"
     assert len(pass_out.checks) == 3
@@ -28,26 +28,26 @@ def test_vision_pipeline_pass_and_defects(tmp_path: Path) -> None:
     assert url.startswith("/img/00001_PASS_")
 
     # 2. Missing ball defect -> presence fails
-    missing_ball = synthesize_bearing_frame(cfg, defect="missing_ball")
+    missing_ball = synthesize_bearing_frame(cfg, defect="missing_ball", seed=7)
     mb_out = pipeline.inspect(missing_ball, cfg)
     assert mb_out.verdict == "FAIL"
     checks_by_name = {c.name: c for c in mb_out.checks}
     assert checks_by_name["presence"].passed is False
 
     # 3. Missing spacer crown -> engagement fails
-    missing_spacer = synthesize_bearing_frame(cfg, defect="missing_spacer")
+    missing_spacer = synthesize_bearing_frame(cfg, defect="missing_spacer", seed=7)
     ms_out = pipeline.inspect(missing_spacer, cfg)
     assert ms_out.verdict == "FAIL"
     assert {c.name: c for c in ms_out.checks}["engagement"].passed is False
 
     # 4. Skewed ball spacing -> orientation fails
-    skewed = synthesize_bearing_frame(cfg, defect="skewed_balls")
+    skewed = synthesize_bearing_frame(cfg, defect="skewed_balls", seed=7)
     sk_out = pipeline.inspect(skewed, cfg)
     assert sk_out.verdict == "FAIL"
     assert {c.name: c for c in sk_out.checks}["orientation"].passed is False
 
     # 5. Empty glass bed -> presence fails
-    empty = synthesize_bearing_frame(cfg, defect="empty_bed")
+    empty = synthesize_bearing_frame(cfg, defect="empty_bed", seed=7)
     em_out = pipeline.inspect(empty, cfg)
     assert em_out.verdict == "FAIL"
     assert {c.name: c for c in em_out.checks}["presence"].passed is False

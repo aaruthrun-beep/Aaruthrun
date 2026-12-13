@@ -44,9 +44,14 @@ def synthesize_bearing_frame(
     defect: Literal["pass", "missing_ball", "missing_spacer", "skewed_balls", "empty_bed"] = "pass",
     width: int = 640,
     height: int = 480,
+    seed: int | None = None,
 ) -> np.ndarray:
-    """Generate a synthetic 640x480 glass-bed bearing image matching calibrated ROI."""
-    rng = random.Random()
+    """Generate a synthetic 640x480 glass-bed bearing image matching calibrated ROI.
+
+    Pass a seed to get the same picture every time; without one the ball jitter
+    changes on each call.
+    """
+    rng = random.Random(seed)
     cx, cy = cfg.roi.cx, cfg.roi.cy
     r_in, r_out = cfg.roi.r_inner, cfg.roi.r_outer
     r_mid = (r_in + r_out) // 2
