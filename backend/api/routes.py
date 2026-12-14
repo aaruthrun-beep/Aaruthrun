@@ -23,6 +23,7 @@ from backend.core.state_machine import (
     MachineEngine,
     MachineState,
 )
+from backend.drivers.base import ConnState
 from backend.drivers.sim.vision_sim import SimVisionSource
 from backend.vision.pipeline import build_bearing_cv_dict
 from bearing_vision.bearing_cv import auto_center_roi
@@ -788,6 +789,48 @@ async def get_diagnostics(engine: MachineEngine = Depends(get_engine)) -> dict[s
         "tbd_items": engine.config_mgr.tbd_items(),
         "vision_debug_line": engine.last_vision_debug_line,
     }
+
+
+@router.post("/diagnostics/reconnect/{target}")
+async def reconnect_target(
+    target: Literal["marlin", "grbl", "uno_q", "camera"],
+    engine: MachineEngine = Depends(get_engine),
+) -> dict[str, Any]:
+    """Manual refresh: drop the link now and reconnect, on operator demand.
+
+    For serial controllers a READY link is dropped through the normal
+    transport-drop path (close + reconnect loop, alarm grace applies); a link
+    that is already down gets an immediate open attempt instead of waiting
+    out the reconnect backoff. The camera capture thread is restarted, which
+    also re-establishes the USB adb forward for the phone stream.
+    """
+    if engine.state in (MachineState.RUNNING, MachineState.PAUSED):
+        raise HTTPException(status_code=409, detail="Stop automatic cycle before refreshing a link")
+
+    if target == "camera":
+        src = engine.vision_src
+        if engine.sim_mode:
+            src.simulate_reconnect()  # type: ignore[attr-defined]
+        else:
+            def _restart() -> None:
+                src.stop()
+                src.start()
+
+            await asyncio.to_thread(_restart)
+        stats = src.get_stats()
+        return {"ok": True, "target": target, "status": stats.get("status")}
+
+    ctrl = {"marlin": engine.marlin, "grbl": engine.grbl, "uno_q": engine.uno_q}[target]
+    if engine.sim_mode and hasattr(ctrl, "simulate_reconnect"):
+        await ctrl.simulate_reconnect()  # type: ignore[attr-defined]
+    elif hasattr(ctrl, "_handle_transport_drop"):
+        if ctrl.status == ConnState.READY:
+            await ctrl._handle_transport_drop(f"manual refresh requested for {target}")  # noqa: SLF001
+        else:
+            asyncio.create_task(ctrl._open_connection())  # noqa: SLF001
+    else:
+        raise HTTPException(status_code=400, detail=f"{target} controller does not support manual reconnect")
+    return {"ok": True, "target": target, "status": ctrl.status.value}
 
 
 @router.post("/diagnostics/serial/{controller}")

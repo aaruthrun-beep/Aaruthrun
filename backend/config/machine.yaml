@@ -97,22 +97,6 @@ axes:
       min_feed: 100.0
       max_feed: 9000.0
     sim_speed_scale: 1.0
-  ball_distancer:
-    label: Ball Distancing Indexer
-    subsystem: distancer
-    controller: grbl
-    physical_axis: Z
-    hardware_tag: TBD_MOTOR_SPEC_DISTANCER
-    units: deg
-    steps_per_mm: 80.0
-    max_travel: 360.0
-    min_travel: 0.0
-    home_dir: -1
-    home_feed: 1500.0
-    speed_limits:
-      min_feed: 100.0
-      max_feed: 5000.0
-    sim_speed_scale: 1.0
   gripper_y:
     # Marlin Y -> slider 46
     label: Spacer Gripper Y
@@ -455,15 +439,6 @@ twin:
       - 0.0
       scale: 0.001
       offset: -0.31
-    ball_distancer:
-      glb_node: TBD_GLB_NODE_BALL_DISTANCER
-      motion: rotary
-      direction:
-      - 0.0
-      - 1.0
-      - 0.0
-      scale: 0.0174532925
-      offset: 0.0
     gripper_x:
       glb_node: TBD_GLB_NODE_GRIPPER_CARRIAGE_X
       motion: linear

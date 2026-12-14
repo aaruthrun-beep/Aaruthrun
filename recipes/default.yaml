@@ -116,28 +116,6 @@ steps:
   timeout: 6.0
   on_timeout: alarm
 - id: 11
-  name: Index ball distancing mechanism
-  subsystem: distancer
-  action: move
-  params:
-    axis: ball_distancer
-    to: 180
-    feed: 3600
-  wait: move_complete
-  timeout: 5.0
-  on_timeout: retry 1
-- id: 12
-  name: Return ball distancer home
-  subsystem: distancer
-  action: move
-  params:
-    axis: ball_distancer
-    to: 0
-    feed: 3600
-  wait: move_complete
-  timeout: 5.0
-  on_timeout: alarm
-- id: 13
   name: Gripper to spacer magazine
   subsystem: gripper
   action: move
@@ -149,7 +127,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 14
+- id: 12
   name: Clamp spring-loaded spacer
   subsystem: gripper
   action: valve
@@ -160,7 +138,7 @@ steps:
   wait: delay
   timeout: 3.0
   on_timeout: alarm
-- id: 15
+- id: 13
   name: Carry spacer over the bearing nest
   subsystem: gripper
   action: move
@@ -172,7 +150,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 16
+- id: 14
   name: Release spacer into the assembly
   subsystem: gripper
   action: valve
@@ -183,7 +161,7 @@ steps:
   wait: delay
   timeout: 3.0
   on_timeout: alarm
-- id: 17
+- id: 15
   name: Retract gripper clear of the press
   subsystem: gripper
   action: move
@@ -194,7 +172,7 @@ steps:
   wait: move_complete
   timeout: 5.0
   on_timeout: alarm
-- id: 18
+- id: 16
   name: Shuttle to crown press
   subsystem: transfer
   action: move
@@ -205,7 +183,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 19
+- id: 17
   name: Punch the crown
   subsystem: press
   action: valve
@@ -216,7 +194,7 @@ steps:
   wait: delay
   timeout: 4.0
   on_timeout: alarm
-- id: 20
+- id: 18
   name: Shuttle carries the bearing to the pick and place arm
   subsystem: transfer
   action: move
@@ -227,7 +205,7 @@ steps:
   wait: move_complete
   timeout: 7.0
   on_timeout: alarm
-- id: 21
+- id: 19
   name: Pick and place arm swings 180 degrees
   subsystem: transfer
   action: move
@@ -238,7 +216,7 @@ steps:
   wait: move_complete
   timeout: 7.0
   on_timeout: alarm
-- id: 22
+- id: 20
   name: Arm holds, bearing drops on the second rail
   subsystem: transfer
   action: delay
@@ -247,7 +225,7 @@ steps:
   wait: delay
   timeout: 2.0
   on_timeout: alarm
-- id: 23
+- id: 21
   name: Second rail runs to the other end with the bearing
   subsystem: transfer
   action: move
@@ -258,7 +236,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 24
+- id: 22
   name: Second rail stopped at the vision station
   subsystem: transfer
   action: delay
@@ -267,7 +245,7 @@ steps:
   wait: delay
   timeout: 2.0
   on_timeout: alarm
-- id: 25
+- id: 23
   name: Stop and inspect the part
   subsystem: vision
   action: vision_inspect
@@ -277,7 +255,7 @@ steps:
   wait: vision_result
   timeout: 5.0
   on_timeout: alarm
-- id: 26
+- id: 24
   name: Push the accept or reject cylinder
   subsystem: diverter
   action: divert
@@ -288,7 +266,7 @@ steps:
   wait: delay
   timeout: 4.0
   on_timeout: alarm
-- id: 27
+- id: 25
   name: Return the shuttle to the start
   subsystem: transfer
   action: move
@@ -299,7 +277,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 28
+- id: 26
   name: Count the part and reset the arm and second rail
   subsystem: transfer
   action: counter
@@ -310,7 +288,7 @@ steps:
   wait: move_complete
   timeout: 6.0
   on_timeout: alarm
-- id: 29
+- id: 27
   name: Pick and place arm back to 0 degrees
   subsystem: transfer
   action: move

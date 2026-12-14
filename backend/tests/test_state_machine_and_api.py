@@ -111,7 +111,7 @@ def _make_isolated_env(tmp_path: Path) -> tuple[Path, Path]:
     return cfg_path, recipes_dir
 
 
-def test_default_recipe_29_steps_and_program_crud(tmp_path: Path) -> None:
+def test_default_recipe_27_steps_and_program_crud(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=5.0)
     with TestClient(app) as client:
@@ -119,7 +119,7 @@ def test_default_recipe_29_steps_and_program_crud(tmp_path: Path) -> None:
         r = client.get("/recipes/default")
         assert r.status_code == 200
         data = r.json()
-        assert len(data["steps"]) == 29
+        assert len(data["steps"]) == 27
         assert data["ball_count"] == 7
         assert all(s["action"] != "wait_input" for s in data["steps"])
 
@@ -253,6 +253,17 @@ def test_batch_cycles_cycle_pause_and_ws(tmp_path: Path) -> None:
         assert clr.status_code == 200
         assert clr.json()["deleted"] == 3
         assert client.get("/production").json()["stats"]["total"] == 0
+
+
+def test_manual_reconnect_endpoints(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        for target in ("marlin", "grbl", "camera"):
+            r = client.post(f"/diagnostics/reconnect/{target}")
+            assert r.status_code == 200, (target, r.text)
+            assert r.json()["ok"] is True
+            assert r.json()["target"] == target
 
 
 def test_unplug_controller_alarm_ack_jog_goto_and_estop(tmp_path: Path) -> None:

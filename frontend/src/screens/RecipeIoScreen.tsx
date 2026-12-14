@@ -164,6 +164,7 @@ export const RecipeIoScreen: React.FC = () => {
   const [serialCtrl, setSerialCtrl] = useState<"marlin" | "grbl">("marlin");
   const [rawCmd, setRawCmd] = useState("");
   const [rawReply, setRawReply] = useState("");
+  const [refreshing, setRefreshing] = useState<string | null>(null);
 
   const loadList = useCallback(async () => {
     try {
@@ -388,6 +389,24 @@ export const RecipeIoScreen: React.FC = () => {
 
   const toggleOutput = async (name: string, next: boolean) => {
     await apiCall("/manual/output", { method: "POST", body: { output: name, state: next } });
+  };
+
+  const refreshLink = async (target: "marlin" | "grbl" | "camera") => {
+    setRefreshing(target);
+    try {
+      const res = await apiCall<{ ok: boolean; target: string; status?: string }>(
+        `/diagnostics/reconnect/${target}`,
+        { method: "POST" }
+      );
+      setRawReply(
+        `Refresh ${target.toUpperCase()}: reconnect requested (status ${res.status ?? "?"}) — link recovers within a few seconds`
+      );
+      fetchDiag();
+    } catch (e) {
+      setRawReply(e instanceof Error ? e.message : "Refresh failed");
+    } finally {
+      setRefreshing(null);
+    }
   };
 
   const sendSerial = async () => {
@@ -1252,6 +1271,30 @@ export const RecipeIoScreen: React.FC = () => {
                     onClick={() => setSerialCtrl("grbl")}
                   >
                     GRBL ({diag?.controllers.grbl.state ?? "-"})
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  <button
+                    className="btn-sm"
+                    disabled={refreshing !== null}
+                    onClick={() => refreshLink("marlin")}
+                  >
+                    {refreshing === "marlin" ? "Refreshing…" : "↻ Refresh Marlin"}
+                  </button>
+                  <button
+                    className="btn-sm"
+                    disabled={refreshing !== null}
+                    onClick={() => refreshLink("grbl")}
+                  >
+                    {refreshing === "grbl" ? "Refreshing…" : "↻ Refresh GRBL"}
+                  </button>
+                  <button
+                    className="btn-sm"
+                    disabled={refreshing !== null}
+                    onClick={() => refreshLink("camera")}
+                  >
+                    {refreshing === "camera" ? "Refreshing…" : "↻ Refresh Camera"}
                   </button>
                 </div>
 
