@@ -383,6 +383,29 @@ def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> 
         assert pos == 10.0
 
 
+def test_reset_turns_all_relays_off(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        assert client.post("/cmd/home").status_code == 200
+        assert client.post("/cmd/mode", json={"mode": "MANUAL"}).status_code == 200
+        assert client.post("/manual/output", json={"output": "relay_1", "state": True}).status_code == 200
+        assert client.post("/manual/output", json={"output": "relay_2", "state": True}).status_code == 200
+
+        assert client.post("/cmd/reset").status_code == 200
+
+        deadline = time.time() + 8.0
+        relays = None
+        while time.time() < deadline:
+            with client.websocket_connect("/ws") as ws:
+                snap = ws.receive_json()
+            relays = (snap["outputs"].get("relay_1"), snap["outputs"].get("relay_2"))
+            if relays == (False, False):
+                break
+            time.sleep(0.2)
+        assert relays == (False, False)
+
+
 def test_manual_reconnect_endpoints(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)

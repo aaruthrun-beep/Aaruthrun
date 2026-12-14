@@ -668,6 +668,16 @@ class MachineEngine:
     # ------------------------------------------------------------------
     # Operator Commands (START, PAUSE, RESUME, STOP, RESET, MODE, JOG)
     # ------------------------------------------------------------------
+    async def _all_relays_off(self, reason: str) -> None:
+        """Turn every relay output off (logical False; the IO layer applies
+        active-low). Called on RESET and at program start so a relay left on
+        by a previous run/manual session never carries into a new cycle."""
+        for out_name, out_cfg in self.cfg.outputs.items():
+            if out_cfg.kind == "relay":
+                with suppress(Exception):
+                    await self.io.set_output(out_name, False)
+        self.logger.log_event("INFO", "io", "RELAYS_OFF", reason)
+
     async def cmd_start(self) -> None:
         if self.io.inputs.get("estop") or self.state == MachineState.ESTOP:
             raise CommandRejectedError("Cannot start: physical E-Stop is active")
@@ -689,6 +699,7 @@ class MachineEngine:
         self._running_stop_flag = False
         self._skip_cycle_pause = False
         self.cycle_num = 0
+        await self._all_relays_off("All relays off at program start")
         self._clear_run_progress(clear_vision=True)
         self._transition(MachineState.RUNNING, f"Started program '{self.active_recipe.name}'")
         self._cycle_task = asyncio.create_task(self._auto_cycle_loop(), name="auto-cycle")
@@ -728,7 +739,7 @@ class MachineEngine:
         await asyncio.gather(self.marlin.hold(), self.grbl.hold(), return_exceptions=True)
         await asyncio.gather(self.marlin.resume(), self.grbl.resume(), return_exceptions=True)
         for out_name, out_cfg in self.cfg.outputs.items():
-            if out_cfg.kind in ("valve", "mosfet"):
+            if out_cfg.kind in ("valve", "mosfet", "relay"):
                 with suppress(Exception):
                     await self.io.set_output(out_name, False)
 
@@ -764,6 +775,7 @@ class MachineEngine:
         self.set_sample_frame(None)
         self.last_error = None
         await asyncio.gather(self.marlin.estop_reset(), self.grbl.estop_reset(), return_exceptions=True)
+        await self._all_relays_off("All relays off on RESET")
         self._clear_run_progress(clear_vision=True)
 
         if self.state in (MachineState.ESTOP, MachineState.ALARM):
