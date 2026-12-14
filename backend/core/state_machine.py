@@ -795,8 +795,21 @@ class MachineEngine:
         controller value at that moment is stored as the axis zero_offset
         (persisted in machine.yaml), the axis counts as homed, and all later
         moves/readbacks are relative to it. With no axis, every axis is zeroed.
+
+        Allowed from HOMING_REQUIRED/IDLE/MANUAL (the start-of-shift flow:
+        jog axes to their zero marks, then zero them here); refused while a
+        cycle is running/paused or the E-stop is active.
         """
-        self._assert_manual_ready()
+        if self.io.inputs.get("estop") or self.state == MachineState.ESTOP:
+            raise CommandRejectedError("Cannot set zero while E-Stop is active")
+        if self.state in (
+            MachineState.BOOT,
+            MachineState.RUNNING,
+            MachineState.PAUSED,
+            MachineState.CYCLE_PAUSE,
+            MachineState.ALARM,
+        ):
+            raise CommandRejectedError(f"Cannot set zero while machine is {self.state.value}")
         targets = [axis] if axis else list(self.cfg.axes.keys())
         for name in targets:
             if name not in self.cfg.axes:

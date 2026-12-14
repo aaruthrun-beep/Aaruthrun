@@ -318,6 +318,13 @@ def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> 
         # transfer_x is inverted in config, so logical +25 is physical -25.
         assert zeroed == [{"axis": "transfer_x", "zero_offset": -25.0, "pos": 0.0}]
 
+        # Also allowed outside Manual (start-of-shift flow from the rail button).
+        assert client.post("/cmd/mode", json={"mode": "AUTO"}).status_code == 200
+        r2 = client.post("/manual/set-zero", json={"axis": "transfer_x"})
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["zeroed"][0]["pos"] == 0.0
+        assert client.post("/cmd/mode", json={"mode": "MANUAL"}).status_code == 200
+
         assert client.post("/manual/jog", json={"axis": "transfer_x", "delta": 10.0}).status_code == 200
         deadline = time.time() + 8.0
         pos = None

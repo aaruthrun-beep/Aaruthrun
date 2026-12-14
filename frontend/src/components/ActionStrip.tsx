@@ -84,6 +84,17 @@ export const ActionStrip: React.FC = () => {
     }
   };
 
+  const setCurrentPos = async () => {
+    setBusy(true);
+    try {
+      await apiCall("/manual/set-zero", { method: "POST", body: { axis: null } });
+    } catch {
+      // feedback handled in apiCall
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const anyAxisMoving = Object.values(telemetry.axes || {}).some((a) => a.state === "moving");
   const estopActive = Boolean(telemetry.inputs.estop);
   const isRunning = st === "RUNNING";
@@ -150,6 +161,10 @@ export const ActionStrip: React.FC = () => {
     !isCyclePause &&
     !busy;
 
+  const canHomeBtn =
+    !busy && !estopActive && !isRunning && !isPaused && !isCyclePause && st !== "ALARM" && st !== "ESTOP" && st !== "BOOT";
+  const canSetZero = canHomeBtn;
+
   return (
     <aside className={`hmi-actions ${compact ? "collapsed" : ""}`} aria-label="Machine Controls">
       {canCollapseHere && (
@@ -176,6 +191,26 @@ export const ActionStrip: React.FC = () => {
         </button>
         {!compact && blockReason && <div className="action-block-reason">{blockReason}</div>}
       </div>
+
+      <button
+        className="action-btn"
+        disabled={!canSetZero}
+        onClick={setCurrentPos}
+        title="Set all axes' current position as zero (move axes to their zero marks in Jog first)"
+      >
+        <span className="mono" style={{ fontSize: "18px", fontWeight: 700 }}>0</span>
+        {!compact && <span>Set Current Pos</span>}
+      </button>
+
+      <button
+        className="action-btn"
+        disabled={!canHomeBtn}
+        onClick={() => runCmd("/cmd/home")}
+        title="Home all axes"
+      >
+        <IconHome size={20} />
+        {!compact && <span>Home</span>}
+      </button>
 
       <button
         className={`action-btn ${canPauseBtn ? pauseBtnClass : ""}`}
