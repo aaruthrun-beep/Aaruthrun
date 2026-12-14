@@ -262,12 +262,16 @@ def test_config_save_applies_steps_per_mm_to_firmware(tmp_path: Path) -> None:
         cfg = client.get("/config").json()["config"]
         cfg["axes"]["gripper_y"]["steps_per_mm"] = 81.0
         cfg["axes"]["transfer_x"]["steps_per_mm"] = 22.0
+        cfg["axes"]["gripper_y"]["accel"] = 3100.0
+        cfg["axes"]["transfer_x"]["accel"] = 9.0
         r = client.put("/config", json=cfg)
         assert r.status_code == 200, r.text
         applied = r.json()["applied_steps"]
         assert "M92 Y81" in applied
+        assert "M201 Y3100" in applied
         assert "M500" in applied
         assert "$100=22" in applied
+        assert "$120=9" in applied
 
 
 def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> None:

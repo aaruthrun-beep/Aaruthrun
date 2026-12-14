@@ -398,31 +398,48 @@ async def get_config(engine: MachineEngine = Depends(get_engine)) -> dict[str, A
 _GRBL_AXIS_INDEX = {"X": 0, "Y": 1, "Z": 2, "A": 3, "B": 4, "C": 5, "U": 6}
 
 
-async def _apply_steps_per_mm(engine: MachineEngine, old_cfg: Any, new_cfg: Any) -> list[str]:
-    """Push changed Resolution values to the controller firmware.
+async def _apply_axis_firmware_settings(engine: MachineEngine, old_cfg: Any, new_cfg: Any) -> list[str]:
+    """Push changed Resolution/Acceleration values to the controller firmware.
 
-    Motion itself is scaled by the firmware ($100-$106 / M92), not by this
-    config, so a saved steps_per_mm change must be written through or the
-    Settings field silently does nothing. Marlin changes are persisted with
-    M500; GRBL $ writes are immediate.
+    Motion itself is scaled by the firmware (steps/unit and accel live
+    there), not by this config, so a saved steps_per_mm/accel change must be
+    written through or the Settings fields silently do nothing. Marlin
+    changes are persisted with M500; GRBL $ writes are immediate. Both
+    firmwares use the one accel value for acceleration and deceleration.
     """
     applied: list[str] = []
-    marlin_letters: dict[str, float] = {}
+    marlin_steps: dict[str, float] = {}
+    marlin_accel: dict[str, float] = {}
     for name, ax in new_cfg.axes.items():
         old = old_cfg.axes.get(name)
-        if old is None or float(old.steps_per_mm) == float(ax.steps_per_mm):
+        if old is None:
             continue
         letter = ax.physical_axis.upper()
         if ax.controller == "marlin":
-            marlin_letters[letter] = float(ax.steps_per_mm)
+            if float(old.steps_per_mm) != float(ax.steps_per_mm):
+                marlin_steps[letter] = float(ax.steps_per_mm)
+            if float(getattr(old, "accel", 0.0)) != float(ax.accel):
+                marlin_accel[letter] = float(ax.accel)
         elif ax.controller == "grbl" and letter in _GRBL_AXIS_INDEX and engine.grbl.status == ConnState.READY:
-            cmd = f"$10{_GRBL_AXIS_INDEX[letter]}={float(ax.steps_per_mm):g}"
-            with suppress(Exception):
-                await engine.grbl.send(cmd, timeout=5.0)
-                applied.append(cmd)
-    if marlin_letters and engine.marlin.status == ConnState.READY:
-        for letter, value in marlin_letters.items():
+            idx = _GRBL_AXIS_INDEX[letter]
+            if float(old.steps_per_mm) != float(ax.steps_per_mm):
+                cmd = f"$10{idx}={float(ax.steps_per_mm):g}"
+                with suppress(Exception):
+                    await engine.grbl.send(cmd, timeout=5.0)
+                    applied.append(cmd)
+            if float(getattr(old, "accel", 0.0)) != float(ax.accel):
+                cmd = f"$12{idx}={float(ax.accel):g}"
+                with suppress(Exception):
+                    await engine.grbl.send(cmd, timeout=5.0)
+                    applied.append(cmd)
+    if (marlin_steps or marlin_accel) and engine.marlin.status == ConnState.READY:
+        for letter, value in marlin_steps.items():
             cmd = f"M92 {letter}{value:g}"
+            with suppress(Exception):
+                await engine.marlin.send(cmd, timeout=5.0)
+                applied.append(cmd)
+        for letter, value in marlin_accel.items():
+            cmd = f"M201 {letter}{value:g}"
             with suppress(Exception):
                 await engine.marlin.send(cmd, timeout=5.0)
                 applied.append(cmd)
@@ -442,7 +459,7 @@ async def put_config(payload: dict[str, Any], engine: MachineEngine = Depends(ge
     old_cfg = engine.cfg
     new_cfg, backup_path = engine.config_mgr.update(payload)
     _apply_config(engine, new_cfg)
-    applied_steps = await _apply_steps_per_mm(engine, old_cfg, new_cfg)
+    applied_steps = await _apply_axis_firmware_settings(engine, old_cfg, new_cfg)
     engine.logger.log_event("INFO", "config", "CONFIG_UPDATED", f"Saved config (backup: {backup_path.name})")
     return {
         "ok": True,
@@ -468,7 +485,7 @@ async def restore_config_backup(
     old_cfg = engine.cfg
     restored = engine.config_mgr.restore_backup(req.backup_name)
     _apply_config(engine, restored)
-    applied_steps = await _apply_steps_per_mm(engine, old_cfg, restored)
+    applied_steps = await _apply_axis_firmware_settings(engine, old_cfg, restored)
     return {"ok": True, "applied_steps": applied_steps, "config": restored.model_dump(mode="json")}
 
 

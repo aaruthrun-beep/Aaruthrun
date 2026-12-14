@@ -57,6 +57,10 @@ export function speedUnitLabel(units?: string): string {
   return isRotaryAxis(units) ? "deg/s" : "mm/min";
 }
 
+export function accelUnitLabel(units?: string): string {
+  return isRotaryAxis(units) ? "deg/s²" : "mm/s²";
+}
+
 /**
  * Firmware/config stores feeds in units/min (mm/min or deg/min).
  * Convert rotary feeds to deg/s for operator & calibration clarity.

@@ -170,6 +170,7 @@ export interface MachineConfigData {
       hardware_tag: string;
       units: string;
       steps_per_mm: number;
+      accel: number;
       min_travel: number;
       max_travel: number;
       home_dir: number;

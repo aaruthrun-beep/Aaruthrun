@@ -71,6 +71,7 @@ axes:
     hardware_tag: MARLIN_EXTRUDER_RING_DISPENSER
     units: deg
     steps_per_mm: 8.888
+    accel: 10000.0
     max_travel: 360.0
     min_travel: 0.0
     home_dir: -1
@@ -89,6 +90,7 @@ axes:
     hardware_tag: GRBL_X_SLIDER_44
     units: mm
     steps_per_mm: 5.0
+    accel: 8.0
     max_travel: 620.0
     min_travel: 0.0
     home_dir: -1
@@ -107,6 +109,7 @@ axes:
     hardware_tag: MARLIN_Y_SLIDER_46
     units: mm
     steps_per_mm: 5.0
+    accel: 3000.0
     max_travel: 250.0
     min_travel: 0.0
     home_dir: -1
@@ -125,6 +128,7 @@ axes:
     hardware_tag: MARLIN_Z1_Z2_SLIDER_45
     units: mm
     steps_per_mm: 25.0
+    accel: 100.0
     max_travel: 120.0
     min_travel: 0.0
     home_dir: 1
@@ -142,6 +146,7 @@ axes:
     hardware_tag: MARLIN_X_REVOLUTE_48
     units: deg
     steps_per_mm: 21.33
+    accel: 3000.0
     max_travel: 180.0
     min_travel: 0.0
     home_dir: -1
@@ -159,6 +164,7 @@ axes:
     hardware_tag: GRBL_Y_SLIDER_50
     units: mm
     steps_per_mm: 5.0
+    accel: 6.0
     max_travel: 300.0
     min_travel: 0.0
     home_dir: -1

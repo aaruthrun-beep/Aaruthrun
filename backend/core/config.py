@@ -86,6 +86,10 @@ class AxisConfig(BaseModel):
     hardware_tag: str = "TBD_MOTOR_SPEC"
     units: str = "mm"
     steps_per_mm: float = Field(80.0, gt=0)
+    # Acceleration in axis units/s^2 (mm/s^2 or deg/s^2). Both firmwares use
+    # one accel value for accel and decel (Marlin M201, GRBL $120-$126);
+    # saved values are written through to the controller like steps_per_mm.
+    accel: float = Field(1000.0, gt=0)
     max_travel: float = Field(100.0, gt=0)
     min_travel: float = 0.0
     home_dir: int = -1

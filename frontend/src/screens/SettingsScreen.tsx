@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Panel } from "../components/Panel";
 import { MachineConfigData, useHmi } from "../store/hmiStore";
 import {
+  accelUnitLabel,
   axisUnit,
   displayToFeed,
   feedToDisplay,
@@ -306,6 +307,7 @@ export const SettingsScreen: React.FC = () => {
                 <th>Resolution</th>
                 <th>Max Travel</th>
                 <th>Max Speed</th>
+                <th>Acceleration</th>
               </tr>
             </thead>
             <tbody>
@@ -383,6 +385,28 @@ export const SettingsScreen: React.FC = () => {
                           />
                           <span className="mono" style={{ fontSize: "13px", color: "var(--text-dim)" }}>
                             {speedLabel}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            disabled={!isEngineer}
+                            className={`mono ${!isEngineer ? "field-locked" : ""}`}
+                            value={ax.accel ?? 1000}
+                            onChange={(e) =>
+                              patchDraft((next) => {
+                                next.axes[name].accel = Number(e.target.value);
+                              })
+                            }
+                            title="Acceleration = deceleration in Marlin M201 / GRBL $120-$126 (units/s²). Saved values are written to the controller."
+                            style={{ width: "92px", minHeight: "38px" }}
+                          />
+                          <span className="mono" style={{ fontSize: "13px", color: "var(--text-dim)" }}>
+                            {accelUnitLabel(ax.units)}
                           </span>
                         </div>
                       </td>
