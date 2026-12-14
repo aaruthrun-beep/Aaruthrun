@@ -8,6 +8,7 @@ import csv
 import io
 import os
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 
@@ -382,6 +383,43 @@ async def get_config(engine: MachineEngine = Depends(get_engine)) -> dict[str, A
     }
 
 
+_GRBL_AXIS_INDEX = {"X": 0, "Y": 1, "Z": 2, "A": 3, "B": 4, "C": 5, "U": 6}
+
+
+async def _apply_steps_per_mm(engine: MachineEngine, old_cfg: Any, new_cfg: Any) -> list[str]:
+    """Push changed Resolution values to the controller firmware.
+
+    Motion itself is scaled by the firmware ($100-$106 / M92), not by this
+    config, so a saved steps_per_mm change must be written through or the
+    Settings field silently does nothing. Marlin changes are persisted with
+    M500; GRBL $ writes are immediate.
+    """
+    applied: list[str] = []
+    marlin_letters: dict[str, float] = {}
+    for name, ax in new_cfg.axes.items():
+        old = old_cfg.axes.get(name)
+        if old is None or float(old.steps_per_mm) == float(ax.steps_per_mm):
+            continue
+        letter = ax.physical_axis.upper()
+        if ax.controller == "marlin":
+            marlin_letters[letter] = float(ax.steps_per_mm)
+        elif ax.controller == "grbl" and letter in _GRBL_AXIS_INDEX and engine.grbl.status == ConnState.READY:
+            cmd = f"$10{_GRBL_AXIS_INDEX[letter]}={float(ax.steps_per_mm):g}"
+            with suppress(Exception):
+                await engine.grbl.send(cmd, timeout=5.0)
+                applied.append(cmd)
+    if marlin_letters and engine.marlin.status == ConnState.READY:
+        for letter, value in marlin_letters.items():
+            cmd = f"M92 {letter}{value:g}"
+            with suppress(Exception):
+                await engine.marlin.send(cmd, timeout=5.0)
+                applied.append(cmd)
+        with suppress(Exception):
+            await engine.marlin.send("M500", timeout=5.0)
+            applied.append("M500")
+    return applied
+
+
 @router.put("/config")
 async def put_config(payload: dict[str, Any], engine: MachineEngine = Depends(get_engine)) -> dict[str, Any]:
     if engine.state in (MachineState.RUNNING, MachineState.PAUSED):
@@ -389,12 +427,15 @@ async def put_config(payload: dict[str, Any], engine: MachineEngine = Depends(ge
             status_code=409,
             detail=f"Cannot update machine config while {engine.state.value}",
         )
+    old_cfg = engine.cfg
     new_cfg, backup_path = engine.config_mgr.update(payload)
     _apply_config(engine, new_cfg)
+    applied_steps = await _apply_steps_per_mm(engine, old_cfg, new_cfg)
     engine.logger.log_event("INFO", "config", "CONFIG_UPDATED", f"Saved config (backup: {backup_path.name})")
     return {
         "ok": True,
         "backup": backup_path.name,
+        "applied_steps": applied_steps,
         "config": new_cfg.model_dump(mode="json"),
         "tbd_items": engine.config_mgr.tbd_items(),
     }
@@ -412,9 +453,11 @@ async def restore_config_backup(
 ) -> dict[str, Any]:
     if engine.state in (MachineState.RUNNING, MachineState.PAUSED):
         raise HTTPException(status_code=409, detail="Stop machine before restoring config backup")
+    old_cfg = engine.cfg
     restored = engine.config_mgr.restore_backup(req.backup_name)
     _apply_config(engine, restored)
-    return {"ok": True, "config": restored.model_dump(mode="json")}
+    applied_steps = await _apply_steps_per_mm(engine, old_cfg, restored)
+    return {"ok": True, "applied_steps": applied_steps, "config": restored.model_dump(mode="json")}
 
 
 @router.get("/config/tbd")

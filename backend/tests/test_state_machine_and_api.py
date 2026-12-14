@@ -255,6 +255,21 @@ def test_batch_cycles_cycle_pause_and_ws(tmp_path: Path) -> None:
         assert client.get("/production").json()["stats"]["total"] == 0
 
 
+def test_config_save_applies_steps_per_mm_to_firmware(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        cfg = client.get("/config").json()["config"]
+        cfg["axes"]["gripper_y"]["steps_per_mm"] = 81.0
+        cfg["axes"]["transfer_x"]["steps_per_mm"] = 22.0
+        r = client.put("/config", json=cfg)
+        assert r.status_code == 200, r.text
+        applied = r.json()["applied_steps"]
+        assert "M92 Y81" in applied
+        assert "M500" in applied
+        assert "$100=22" in applied
+
+
 def test_manual_reconnect_endpoints(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
