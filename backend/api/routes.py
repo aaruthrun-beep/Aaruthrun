@@ -52,6 +52,10 @@ class JogReq(BaseModel):
     feed: float | None = None
 
 
+class SetZeroReq(BaseModel):
+    axis: str | None = None
+
+
 class OutputReq(BaseModel):
     output: str
     state: bool | None = None
@@ -278,6 +282,14 @@ async def manual_jog(req: JogReq, engine: MachineEngine = Depends(get_engine)) -
         res = await engine.manual_jog(req.axis, req.delta, req.feed)
     else:
         raise CommandRejectedError("Specify delta or target for jog command")
+    return {"ok": True, **res}
+
+
+@router.post("/manual/set-zero")
+async def manual_set_zero(req: SetZeroReq, engine: MachineEngine = Depends(get_engine)) -> dict[str, Any]:
+    """Set the current position as zero (manual homing without switches)."""
+    res = await engine.set_axis_zero(req.axis)
+    _apply_config(engine, engine.cfg)
     return {"ok": True, **res}
 
 

@@ -270,6 +270,33 @@ def test_config_save_applies_steps_per_mm_to_firmware(tmp_path: Path) -> None:
         assert "$100=22" in applied
 
 
+def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        assert client.post("/cmd/home").status_code == 200
+        assert client.post("/cmd/mode", json={"mode": "MANUAL"}).status_code == 200
+        assert client.post("/manual/jog", json={"axis": "transfer_x", "delta": 25.0}).status_code == 200
+
+        r = client.post("/manual/set-zero", json={"axis": "transfer_x"})
+        assert r.status_code == 200, r.text
+        zeroed = r.json()["zeroed"]
+        # transfer_x is inverted in config, so logical +25 is physical -25.
+        assert zeroed == [{"axis": "transfer_x", "zero_offset": -25.0, "pos": 0.0}]
+
+        assert client.post("/manual/jog", json={"axis": "transfer_x", "delta": 10.0}).status_code == 200
+        deadline = time.time() + 8.0
+        pos = None
+        while time.time() < deadline:
+            with client.websocket_connect("/ws") as ws:
+                snap = ws.receive_json()
+            pos = snap["axes"]["transfer_x"]["pos"]
+            if pos == 10.0 and snap["axes"]["transfer_x"]["homed"]:
+                break
+            time.sleep(0.2)
+        assert pos == 10.0
+
+
 def test_manual_reconnect_endpoints(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)

@@ -93,6 +93,10 @@ class AxisConfig(BaseModel):
     # the negative of the logical position, and the reported position is flipped
     # back, so the motor turns the other way without a firmware change.
     invert: bool = False
+    # Manual zero reference (software homing without switches): the physical
+    # controller value that counts as logical 0. Set from the Jog screen's
+    # "Set 0" button after moving the axis to its zero position by hand.
+    zero_offset: float = 0.0
     home_feed: float = Field(1500.0, gt=0)
     speed_limits: SpeedLimits = Field(default_factory=SpeedLimits)
     sim_speed_scale: float = Field(1.0, gt=0)

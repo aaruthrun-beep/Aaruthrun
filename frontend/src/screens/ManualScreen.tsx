@@ -153,6 +153,23 @@ export const ManualScreen: React.FC = () => {
     }
   };
 
+  const setZero = async (axis: string | null) => {
+    try {
+      const res = await apiCall<{ zeroed: { axis: string; zero_offset: number }[] }>(
+        "/manual/set-zero",
+        { method: "POST", body: { axis } }
+      );
+      if (axis) {
+        const hit = res.zeroed.find((z) => z.axis === axis);
+        pushFeedback("ok", `${config?.axes[axis]?.label ?? axis} zero set (offset ${hit?.zero_offset ?? "?"})`);
+      } else {
+        pushFeedback("ok", "All axes zeroed at current positions");
+      }
+    } catch {
+      // handled
+    }
+  };
+
   const homeSingleAxis = async (axis: string) => {
     setBusy(true);
     try {
@@ -321,8 +338,18 @@ export const ManualScreen: React.FC = () => {
         <Panel
           title={`Axis Jog Control (${axesList.length} Axes)`}
           right={
-            <span className="mono" style={{ fontSize: "13px", color: "var(--text-1)" }}>
-              Selected: <strong style={{ color: "var(--text-0)" }}>{selCfg?.label ?? selectedAxis}</strong>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button
+                className="btn-sm"
+                disabled={jogDisabled}
+                title="Set every axis's current position as zero (manual homing without switches)"
+                onClick={() => setZero(null)}
+              >
+                Zero all axes
+              </button>
+              <span className="mono" style={{ fontSize: "13px", color: "var(--text-1)" }}>
+                Selected: <strong style={{ color: "var(--text-0)" }}>{selCfg?.label ?? selectedAxis}</strong>
+              </span>
             </span>
           }
           bodyClassName="flush"
@@ -449,7 +476,7 @@ export const ManualScreen: React.FC = () => {
                   onClick={() => setSelectedAxis(name)}
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "minmax(130px, 1.15fr) minmax(90px, 1fr) 92px auto auto auto",
+                    gridTemplateColumns: "minmax(130px, 1.15fr) minmax(90px, 1fr) 92px auto auto auto auto",
                     alignItems: "center",
                     gap: "8px",
                     padding: "6px 10px",
@@ -533,6 +560,19 @@ export const ManualScreen: React.FC = () => {
                       +{step} {unit}
                     </span>
                     <IconArrowRight size={14} />
+                  </button>
+
+                  {/* Set current position as zero (manual homing, no switches) */}
+                  <button
+                    disabled={jogDisabled}
+                    title="Set current position as zero"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setZero(name);
+                    }}
+                    style={{ minHeight: "48px", minWidth: "60px", padding: "4px 8px", fontSize: "14px" }}
+                  >
+                    Set 0
                   </button>
 
                   {/* Single Axis Home Button */}

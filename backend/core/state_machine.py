@@ -598,17 +598,19 @@ class MachineEngine:
 
     @staticmethod
     def _axis_to_physical(ax_cfg: Any, pos: float) -> float:
-        """Logical position -> value sent to the controller (sign flipped when inverted)."""
-        if getattr(ax_cfg, "invert", False):
-            return -pos
-        return pos
+        """Logical position -> value sent to the controller.
+
+        Applies the software invert and the manual zero offset, so logical 0
+        is sent as the physical value recorded when zero was set by hand.
+        """
+        base = -pos if getattr(ax_cfg, "invert", False) else pos
+        return base + float(getattr(ax_cfg, "zero_offset", 0.0) or 0.0)
 
     @staticmethod
     def _physical_to_axis(ax_cfg: Any, pos: float) -> float:
-        """Value reported by the controller -> logical position (sign flipped when inverted)."""
-        if getattr(ax_cfg, "invert", False):
-            return -pos
-        return pos
+        """Value reported by the controller -> logical position."""
+        rel = pos - float(getattr(ax_cfg, "zero_offset", 0.0) or 0.0)
+        return -rel if getattr(ax_cfg, "invert", False) else rel
 
     async def move_logical_axes(
         self,
@@ -784,6 +786,45 @@ class MachineEngine:
             )
         if self.io.inputs.get("estop"):
             raise CommandRejectedError("Jog controls disabled: physical E-Stop active")
+
+    async def set_axis_zero(self, axis: str | None = None) -> dict[str, Any]:
+        """Declare the axis's current position as logical zero (manual homing).
+
+        For cells without home/endstop switches: the operator jogs the axis
+        to its zero position by hand, then sets zero here. The physical
+        controller value at that moment is stored as the axis zero_offset
+        (persisted in machine.yaml), the axis counts as homed, and all later
+        moves/readbacks are relative to it. With no axis, every axis is zeroed.
+        """
+        self._assert_manual_ready()
+        targets = [axis] if axis else list(self.cfg.axes.keys())
+        for name in targets:
+            if name not in self.cfg.axes:
+                raise CommandRejectedError(f"Unknown axis '{name}'")
+
+        await self._sync_axes_positions()
+        payload = self.cfg.model_dump(mode="json")
+        results: list[dict[str, Any]] = []
+        for name in targets:
+            ax_cfg = self.cfg.axes[name]
+            physical = self._axis_to_physical(ax_cfg, float(self.axes_state[name]["pos"]))
+            offset = round(float(physical), 3)
+            payload["axes"][name]["zero_offset"] = offset
+            results.append({"axis": name, "zero_offset": offset, "pos": 0.0})
+
+        validated, _backup = self.config_mgr.update(payload)
+        self.cfg = validated
+        for name in targets:
+            self.axes_state[name]["pos"] = 0.0
+            self.axes_state[name]["homed"] = True
+        if all(a["homed"] for a in self.axes_state.values()):
+            self._position_confidence_lost = False
+            self.last_error = None
+            if self.state == MachineState.HOMING_REQUIRED:
+                self._transition(MachineState.IDLE, "All axes zeroed (manual)")
+
+        await self._sync_axes_positions()
+        return {"zeroed": results}
 
     async def manual_jog(self, axis: str, delta: float, feed: float | None = None) -> dict[str, Any]:
         self._assert_manual_ready()
