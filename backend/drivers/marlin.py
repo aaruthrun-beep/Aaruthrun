@@ -383,10 +383,34 @@ class MarlinController(SerialController):
 
     async def wait_idle(self, timeout: float = 30.0) -> None:
         try:
-            resp = await self.send("M400", timeout=timeout)
-            if not resp.ok:
-                raise ControllerError(resp.error or "Marlin M400 failed")
-            await self.get_position()
+            # M400 alone is not proof of idle on this firmware: it returns ok
+            # immediately with E motion still buffered, and the M114 after it
+            # is then deferred ("echo:busy") past its 3 s deadline -- which
+            # faulted healthy long dispenser moves mid-travel. Poll position
+            # (quiet short M114s, retrying through busy deferrals) until two
+            # consecutive reads agree, then the planner really is empty.
+            with suppress(Exception):
+                await self.send("M400", timeout=timeout)
+            deadline = time.monotonic() + timeout
+            last: dict[str, float] | None = None
+            while time.monotonic() < deadline:
+                if self.status != ConnState.READY:
+                    raise ControllerError(f"{self.name} disconnected while waiting for Idle")
+                try:
+                    resp = await self.send("M114", timeout=2.0, quiet=True)
+                    for line in resp.lines:
+                        parsed = parse_m114(line)
+                        if parsed:
+                            self._positions.update(parsed)
+                except Exception:
+                    await asyncio.sleep(0.2)
+                    continue
+                current = {k: self._positions[k] for k in ("X", "Y", "Z", "E") if k in self._positions}
+                if current and current == last:
+                    return
+                last = current
+                await asyncio.sleep(0.2)
+            raise ControllerError(f"Marlin wait_idle timed out after {timeout}s")
         finally:
             self._moving = False
 

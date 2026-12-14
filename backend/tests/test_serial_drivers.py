@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 import pytest
 
@@ -430,6 +431,53 @@ async def test_grbl_move_resumes_from_hold(tmp_path: Path) -> None:
     assert ctrl.state_label() == "Hold"
 
     await ctrl.move({"X": 40.0}, feed=1000.0)
+
+    await ctrl.close()
+    dev_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_marlin_wait_idle_survives_busy_deferred_m114(tmp_path: Path) -> None:
+    """M400 returns ok instantly here while E motion is still buffered, and
+    M114 replies are deferred (echo:busy) until the move ends. wait_idle must
+    poll through the deferrals until position is stable instead of faulting
+    on the first 3 s M114 timeout."""
+    loopback = LoopbackEndpoint()
+    busy_until = {"t": 0.0}
+
+    async def fake_device() -> None:
+        loopback.send_to_host("start\necho:Marlin 2.1.3\n")
+        while not loopback.closed:
+            raw = await loopback.dev_reader.readline()
+            if not raw:
+                break
+            cmd = raw.decode().strip()
+            if cmd.startswith("G1"):
+                busy_until["t"] = time.monotonic() + 2.5
+                loopback.send_to_host("ok\n")
+            elif cmd == "M114":
+                if time.monotonic() < busy_until["t"]:
+                    continue  # deferred while planner busy: no reply at all
+                loopback.send_to_host("X:0.00 Y:0.00 Z:0.00 E:-280.00 Count X:0 Y:0 Z:0\nok\n")
+            else:
+                loopback.send_to_host("ok\n")
+
+    dev_task = asyncio.create_task(fake_device())
+    cfg = SerialControllerConfig(
+        serial_port="/dev/serial/by-id/usb-test-marlin",
+        baudrate=115200,
+        poll_idle_hz=2.0,
+        poll_moving_hz=5.0,
+    )
+    ctrl = MarlinController(
+        cfg,
+        SerialLogBuffer("test_marlin_waitidle", tmp_path),
+        stream_factory=lambda _p, _b: (loopback.host_reader, loopback.host_writer),
+    )
+    await ctrl.connect()
+    await ctrl.move({"E": -280.0}, feed=1260.0)
+    await ctrl.wait_idle(timeout=15.0)
+    assert ctrl._positions.get("E") == -280.0
 
     await ctrl.close()
     dev_task.cancel()
