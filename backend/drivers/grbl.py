@@ -408,9 +408,21 @@ class GrblController(SerialController):
             if self.status == ConnState.READY:
                 await self.send_realtime(b"?")
 
+    async def _resume_if_held(self) -> None:
+        """Send cycle resume when the board reports Hold.
+
+        In Hold the GRBL planner is paused, so queued line commands (G90,
+        G1, $H) never execute and simply time out waiting for `ok` -- while
+        realtime `?` reports keep flowing, which made the link look healthy
+        as errors piled up. Any explicit motion request resumes first.
+        """
+        if self._grbl_state == "Hold":
+            await self.resume()
+
     async def home(self, axes: list[str] | None = None) -> None:
         if self._grbl_state == "Alarm":
             await self.send("$X", timeout=3.0)
+        await self._resume_if_held()
         resp = await self.send("$H", timeout=45.0)
         if not resp.ok:
             raise ControllerError(resp.error or "GRBL $H homing failed")
@@ -422,6 +434,7 @@ class GrblController(SerialController):
             return
         if self._grbl_state == "Alarm":
             raise ControllerError("GRBL is in Alarm state ($X unlock and $H home required)")
+        await self._resume_if_held()
         await self.send("G90", timeout=3.0)
         parts = [f"{k.upper()}{v:.3f}" for k, v in axes.items()]
         cmd = f"G1 {' '.join(parts)} F{feed:.1f}"

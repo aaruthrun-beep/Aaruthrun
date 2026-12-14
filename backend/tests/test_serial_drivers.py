@@ -376,3 +376,60 @@ async def test_grbl_real_driver_protocol_and_tbd_guard(tmp_path: Path) -> None:
 
     await ctrl.close()
     dev_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_grbl_move_resumes_from_hold(tmp_path: Path) -> None:
+    """In Hold the planner is paused, so G90/G1 never get their `ok`. A move
+    requested while held must send cycle resume (~) first instead of timing
+    out on G90."""
+    loopback = LoopbackEndpoint()
+    held = {"on": False}
+
+    async def fake_grbl() -> None:
+        buf = bytearray()
+        while not loopback.closed:
+            chunk = await loopback.dev_reader.read(1)
+            if not chunk:
+                break
+            b = chunk[0]
+            if b == ord("?"):
+                state = "Hold" if held["on"] else "Idle"
+                loopback.send_to_host(f"<{state}|MPos:0.000,0.000,0.000|FS:0,0>\n")
+                continue
+            if b == ord("!"):
+                held["on"] = True
+                continue
+            if b == ord("~"):
+                held["on"] = False
+                continue
+            if b == ord("\n"):
+                line = buf.decode().strip()
+                buf.clear()
+                if held["on"]:
+                    continue  # planner paused: queued commands never execute
+                loopback.send_to_host("ok\n")
+            else:
+                buf.append(b)
+
+    dev_task = asyncio.create_task(fake_grbl())
+    cfg = SerialControllerConfig(
+        serial_port="/dev/serial/by-id/usb-test-grbl",
+        baudrate=115200,
+        poll_idle_hz=5.0,
+        poll_moving_hz=8.0,
+    )
+    ctrl = GrblController(
+        cfg,
+        SerialLogBuffer("test_grbl_hold", tmp_path),
+        stream_factory=lambda _p, _b: (loopback.host_reader, loopback.host_writer),
+    )
+    await ctrl.connect()
+    await ctrl.hold()
+    await asyncio.sleep(0.6)  # let a ? report land with state Hold
+    assert ctrl.state_label() == "Hold"
+
+    await ctrl.move({"X": 40.0}, feed=1000.0)
+
+    await ctrl.close()
+    dev_task.cancel()
