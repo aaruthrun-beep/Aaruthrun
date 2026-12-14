@@ -410,6 +410,7 @@ async def _apply_axis_firmware_settings(engine: MachineEngine, old_cfg: Any, new
     applied: list[str] = []
     marlin_steps: dict[str, float] = {}
     marlin_accel: dict[str, float] = {}
+    marlin_rate: dict[str, float] = {}
     for name, ax in new_cfg.axes.items():
         old = old_cfg.axes.get(name)
         if old is None:
@@ -420,6 +421,8 @@ async def _apply_axis_firmware_settings(engine: MachineEngine, old_cfg: Any, new
                 marlin_steps[letter] = float(ax.steps_per_mm)
             if float(getattr(old, "accel", 0.0)) != float(ax.accel):
                 marlin_accel[letter] = float(ax.accel)
+            if float(old.speed_limits.max_feed) != float(ax.speed_limits.max_feed):
+                marlin_rate[letter] = float(ax.speed_limits.max_feed)
         elif ax.controller == "grbl" and letter in _GRBL_AXIS_INDEX and engine.grbl.status == ConnState.READY:
             idx = _GRBL_AXIS_INDEX[letter]
             if float(old.steps_per_mm) != float(ax.steps_per_mm):
@@ -432,7 +435,14 @@ async def _apply_axis_firmware_settings(engine: MachineEngine, old_cfg: Any, new
                 with suppress(Exception):
                     await engine.grbl.send(cmd, timeout=5.0)
                     applied.append(cmd)
-    if (marlin_steps or marlin_accel) and engine.marlin.status == ConnState.READY:
+            if float(old.speed_limits.max_feed) != float(ax.speed_limits.max_feed):
+                # Firmware max rate ($110+) silently caps feed below the HMI
+                # value (e.g. $110=1000 vs a 5000 step): write it through.
+                cmd = f"$11{idx}={float(ax.speed_limits.max_feed):g}"
+                with suppress(Exception):
+                    await engine.grbl.send(cmd, timeout=5.0)
+                    applied.append(cmd)
+    if (marlin_steps or marlin_accel or marlin_rate) and engine.marlin.status == ConnState.READY:
         for letter, value in marlin_steps.items():
             cmd = f"M92 {letter}{value:g}"
             with suppress(Exception):
@@ -440,6 +450,11 @@ async def _apply_axis_firmware_settings(engine: MachineEngine, old_cfg: Any, new
                 applied.append(cmd)
         for letter, value in marlin_accel.items():
             cmd = f"M201 {letter}{value:g}"
+            with suppress(Exception):
+                await engine.marlin.send(cmd, timeout=5.0)
+                applied.append(cmd)
+        for letter, value in marlin_rate.items():
+            cmd = f"M203 {letter}{value:g}"
             with suppress(Exception):
                 await engine.marlin.send(cmd, timeout=5.0)
                 applied.append(cmd)

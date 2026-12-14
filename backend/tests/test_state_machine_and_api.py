@@ -264,14 +264,18 @@ def test_config_save_applies_steps_per_mm_to_firmware(tmp_path: Path) -> None:
         cfg["axes"]["transfer_x"]["steps_per_mm"] = 22.0
         cfg["axes"]["gripper_y"]["accel"] = 3100.0
         cfg["axes"]["transfer_x"]["accel"] = 9.0
+        cfg["axes"]["gripper_y"]["speed_limits"]["max_feed"] = 4600.0
+        cfg["axes"]["transfer_x"]["speed_limits"]["max_feed"] = 9500.0
         r = client.put("/config", json=cfg)
         assert r.status_code == 200, r.text
         applied = r.json()["applied_steps"]
         assert "M92 Y81" in applied
         assert "M201 Y3100" in applied
+        assert "M203 Y4600" in applied
         assert "M500" in applied
         assert "$100=22" in applied
         assert "$120=9" in applied
+        assert "$110=9500" in applied
 
 
 def test_relay_and_pwm_program_steps(tmp_path: Path) -> None:
