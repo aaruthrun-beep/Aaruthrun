@@ -113,6 +113,7 @@ axes:
     max_travel: 250.0
     min_travel: 0.0
     home_dir: -1
+    invert: true          # direction reversed in software
     home_feed: 2400.0
     speed_limits:
       min_feed: 100.0
