@@ -18,6 +18,9 @@ MOVE_MARGIN_S = 3.0
 """Extra time for acceleration, command latency and the idle poll."""
 
 SERVO_MIN_TIMEOUT_S = 6.0
+# Relay/PWM/valve steps go through a controller queue + bridge round-trip;
+# a 0.1 s step timeout cancels them mid-send. Never let them be that short.
+OUTPUT_MIN_TIMEOUT_S = 3.0
 """A servo step can send two M280 commands, each with a 5 s limit."""
 
 
@@ -88,6 +91,8 @@ class SequenceExecutor:
             )
         elif step.action == "servo":
             floor = SERVO_MIN_TIMEOUT_S
+        elif step.action in ("valve", "relay", "pwm"):
+            floor = OUTPUT_MIN_TIMEOUT_S
         else:
             return limit_s
 
