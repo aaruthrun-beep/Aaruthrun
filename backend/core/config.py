@@ -131,6 +131,9 @@ class VisionRoiConfig(BaseModel):
     cy: int = 240
     r_inner: int = 84
     r_outer: int = 119
+    # Keep the circle near the one that is set here. Turn it off when the part
+    # moves a long way and the ring search must be free to follow it.
+    lock_to_configured: bool = False
 
 
 class VisionThresholdsConfig(BaseModel):

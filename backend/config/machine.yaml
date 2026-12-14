@@ -410,6 +410,7 @@ vision:
     cy: 359
     r_inner: 70
     r_outer: 95
+    lock_to_configured: true
   thresholds:
     expected_ball_count: 7
     ball_mode: 2

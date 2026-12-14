@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from bearing_vision.bearing_cv import (  # noqa: E402
+    BALL_MODE_DARK,
     BALL_MODE_METALLIC,
     analyze_bearing,
     auto_center_roi,
@@ -233,6 +234,7 @@ def build_bearing_cv_dict(cfg: VisionConfig) -> dict[str, int]:
         "ball_r_max": cfg.thresholds.ball_r_max,
         "hough_p2": cfg.thresholds.hough_p2,
         "ball_v_min": cfg.thresholds.ball_v_min,
+        "ball_v_max": cfg.thresholds.ball_v_max,
         "ball_s_max": cfg.thresholds.ball_s_max,
         "h_min": cfg.thresholds.h_min,
         "h_max": cfg.thresholds.h_max,
@@ -351,16 +353,33 @@ class VisionPipeline:
     def _locate_ring(self, frame: np.ndarray, cv_dict: dict[str, Any], cfg: VisionConfig) -> tuple[int, int, int, bool]:
         """Fit a circle to the bearing ring; fall back to the configured ROI."""
         cx, cy, r = auto_center_roi(frame, cv_dict)
+        if r and getattr(cfg.roi, "lock_to_configured", False):
+            # On a fixed camera this keeps the circle on the bearing. Without it
+            # the fit jumped to the cables under the plate and the check then
+            # looked at empty space next to the part.
+            cfg_r = max(1.0, float(cfg.roi.r_outer))
+            if (
+                math.hypot(cx - cfg.roi.cx, cy - cfg.roi.cy) > 0.5 * cfg_r
+                or r < 0.6 * cfg_r
+                or r > 1.6 * cfg_r
+            ):
+                r = 0
         if r:
             if self._ring is None:
                 self._ring = (int(cx), int(cy), int(r))
             else:
                 px, py, pr = self._ring
-                self._ring = (
-                    int(round(px + 0.5 * (cx - px))),
-                    int(round(py + 0.5 * (cy - py))),
-                    int(round(pr + 0.5 * (r - pr))),
-                )
+                # A large disagreement means the part or the camera moved. Re-acquire
+                # at once: easing halfway there would leave the ROI stranded between
+                # the old and new bearing for several inspections.
+                if math.hypot(cx - px, cy - py) > max(12.0, 0.3 * r):
+                    self._ring = (int(cx), int(cy), int(r))
+                else:
+                    self._ring = (
+                        int(round(px + 0.5 * (cx - px))),
+                        int(round(py + 0.5 * (cy - py))),
+                        int(round(pr + 0.5 * (r - pr))),
+                    )
             return self._ring[0], self._ring[1], self._ring[2], True
         if self._ring is not None:
             return self._ring[0], self._ring[1], self._ring[2], True
@@ -398,7 +417,10 @@ class VisionPipeline:
             "ball_count": len(analysis["balls"]),
             "roi_luma": round(luma, 1),
             "lighting": lighting,
-            "mode": "metallic" if cv_dict["ball_mode"] == BALL_MODE_METALLIC else "hough",
+            "mode": {
+                BALL_MODE_METALLIC: "metallic",
+                BALL_MODE_DARK: "dark",
+            }.get(cv_dict["ball_mode"], "hough"),
             "ring_found": ring_found,
             "ring_center": [cx, cy],
             "ring_radius": int(r_out),
