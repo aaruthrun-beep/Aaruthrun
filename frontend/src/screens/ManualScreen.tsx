@@ -35,7 +35,6 @@ export const ManualScreen: React.FC = () => {
   // Empty/absent means "use the Slow/Med/Fast preset".
   const [customFeed, setCustomFeed] = useState<Record<string, string>>({});
   const [selectedAxis, setSelectedAxis] = useState<string>("transfer_x");
-  const [gotoTarget, setGotoTarget] = useState<string>("0");
   const [busy, setBusy] = useState(false);
   // Every press is kept and sent in turn. A single request can take a second,
   // so fast presses used to be dropped while the buttons were disabled.
@@ -53,13 +52,6 @@ export const ManualScreen: React.FC = () => {
       setSelectedAxis(axesList[0][0]);
     }
   }, [axesList, selectedAxis]);
-
-  useEffect(() => {
-    const pos = telemetry.axes[selectedAxis]?.pos;
-    if (pos !== undefined) {
-      setGotoTarget(pos.toFixed(1));
-    }
-  }, [selectedAxis]);
 
   const loadPrograms = useCallback(async () => {
     try {
@@ -134,23 +126,6 @@ export const ManualScreen: React.FC = () => {
           setJogQueue((n) => Math.max(0, n - 1));
         }
       });
-  };
-
-  const goToPosition = async () => {
-    const num = Number(gotoTarget);
-    if (!Number.isFinite(num)) {
-      pushFeedback("alarm", "Enter a valid numeric target position");
-      return;
-    }
-    const feed = feedFor(selectedAxis);
-    setBusy(true);
-    try {
-      await apiCall("/manual/jog", { method: "POST", body: { axis: selectedAxis, target: num, feed } });
-    } catch {
-      // handled
-    } finally {
-      setBusy(false);
-    }
   };
 
   const setZero = async (axis: string | null) => {
@@ -589,47 +564,6 @@ export const ManualScreen: React.FC = () => {
                 </div>
               );
             })}
-          </div>
-
-          {/* Go to position bar for selected axis (section 5.3) */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "10px",
-              padding: "8px 10px",
-              borderTop: "1px solid var(--border)",
-              background: "var(--bg-2)",
-              flexShrink: 0,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "15px", fontWeight: 600 }}>Go to position:</span>
-              <span style={{ fontSize: "14px", color: "var(--text-1)" }}>{selCfg?.label}</span>
-              <input
-                type="number"
-                step="0.5"
-                min={selCfg?.min_travel ?? 0}
-                max={selCfg?.max_travel ?? 620}
-                disabled={disabled}
-                value={gotoTarget}
-                onChange={(e) => setGotoTarget(e.target.value)}
-                className="mono"
-                style={{ width: "100px", minHeight: "42px" }}
-              />
-              <span className="mono" style={{ color: "var(--text-dim)" }}>
-                {selUnit}
-              </span>
-            </div>
-
-            <button
-              disabled={disabled}
-              onClick={goToPosition}
-              style={{ minHeight: "44px", minWidth: "110px" }}
-            >
-              Move to target
-            </button>
           </div>
         </Panel>
 
