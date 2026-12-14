@@ -71,9 +71,14 @@ if listening ":8890"; then
   echo "bridge already running"
 else
   kill_pidfile "$LOG/bridge.pid"
+  # `--mcu router` on purpose. In `auto` the bridge probes every serial port at
+  # 115200 to look for a mega6 board, and on this cell the only other port is
+  # the Marlin adapter: that probe changes the speed of the port the HMI uses,
+  # so Marlin answered with garbage and the HMI dropped the link every few
+  # seconds. The steppers here run on the UNO Q MCU, so probe nothing.
   nohup python3 "$ROOT/bridge/unoq_motion_bridge.py" \
       --host 127.0.0.1 --port 8890 \
-      --mcu "${MCU:-auto}" \
+      --mcu "${MCU:-router}" \
       --serial "${MEGA_SERIAL:-auto}" \
       --baud "${MEGA_BAUD:-115200}" \
       --steps-per-unit "${STEPS_PER_UNIT:-80,80,80,80,80,80,80}" \

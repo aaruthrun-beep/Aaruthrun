@@ -92,6 +92,27 @@ class MarlinController(SerialController):
         # Drain Marlin startup banner lines briefly without blocking indefinitely
         await self._drain_banner()
 
+    # The FTDI adapter is wired so the Marlin board is held in reset while DTR
+    # is high. pyserial raises DTR and RTS when it opens the port, so the board
+    # never answered: the link looked empty and the watchdog dropped it every
+    # few seconds. Open with both lines low and let the board boot.
+    dtr_low_on_open: bool = True
+    open_settle_s: float = 1.5
+
+    def _apply_serial_options(self) -> None:
+        port = self._serial_instance()
+        if port is None:
+            self._log("SYS", "DTR/RTS not lowered: no serial port object")
+            return
+        done: list[str] = []
+        for line in ("dtr", "rts"):
+            try:
+                setattr(port, line, False)
+                done.append(line)
+            except Exception as exc:
+                self._log("SYS", f"{line} low failed: {exc}")
+        self._log("SYS", f"Opened with {', '.join(done)} low" if done else "control lines not changed")
+
     def _extra_tasks(self) -> tuple[asyncio.Task[None] | None, ...]:
         return (self._watchdog_task,)
 
@@ -148,10 +169,16 @@ class MarlinController(SerialController):
             except asyncio.TimeoutError:
                 break
 
-    async def send(self, cmd: str, timeout: float = 5.0) -> Response:
+    async def send(self, cmd: str, timeout: float = 5.0, *, quiet: bool = False) -> Response:
+        # `quiet` must be forwarded. This override used to drop it, so every
+        # `send(..., quiet=True)` call raised TypeError -- and both of those
+        # calls sit inside `suppress(Exception)`, so the background M114 poll
+        # and the watchdog's M105 probe silently never ran. The watchdog then
+        # concluded "Marlin stopped answering" every few seconds and flapped
+        # the link, which is what stopped the jog buttons working.
         if cmd.strip().upper().startswith(("M92", "M201", "M203", "M500", "M502")):
             self._settings.clear()
-        return await super().send(cmd, timeout=timeout)
+        return await super().send(cmd, timeout=timeout, quiet=quiet)
 
     async def _command_worker(self) -> None:
         """Strictly serialize G-code lines: send one command, wait for `ok` before sending next."""
@@ -232,11 +259,24 @@ class MarlinController(SerialController):
                     )
                 continue
 
-            # Parse M114 coordinates opportunistically whenever reported
-            if cmd.upper().startswith("M114") and "X:" in line:
+            # Parse the M114 position report wherever it turns up.
+            #
+            # Marlin flushes that report AFTER the `ok`, so it usually lands in
+            # the *next* command's read loop. Matching on `cmd` meant the report
+            # was thrown away, `self._positions` never advanced, and every jog
+            # recomputed its target from a stale position: press +10 twice and
+            # both presses command the same absolute target, so the axis only
+            # ever moves once. Match the report itself instead of the command
+            # that happens to be in flight.
+            if "Count" in line or (cmd.upper().startswith("M114") and "X:" in line):
                 parsed = parse_m114(line)
                 if parsed:
                     self._positions.update(parsed)
+                    # Keep it only for the M114 that asked for it, so a stray
+                    # report cannot leak into M503 settings parsing.
+                    if cmd.upper().startswith("M114"):
+                        lines.append(line)
+                    continue
 
             if line == "ok" or line.startswith("ok "):
                 latency = (time.monotonic() - t0) * 1000.0

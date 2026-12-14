@@ -206,6 +206,19 @@ class SerialController(Controller):
         if inspect.isawaitable(res):
             await res
 
+    def _serial_instance(self) -> Any | None:
+        """The pyserial port under the asyncio transport (None for sockets)."""
+        transport = getattr(self._writer, "transport", None)
+        for attr in ("_serial", "serial"):
+            port = getattr(transport, attr, None)
+            if port is not None:
+                return port
+        return None
+
+    def _apply_serial_options(self) -> None:
+        """Adjust the port right after it opens. Controllers override this."""
+        return None
+
     async def _before_ready(self) -> None:
         pass
 
@@ -249,6 +262,11 @@ class SerialController(Controller):
                     url=self.cfg.serial_port,
                     baudrate=self.cfg.baudrate,
                 )
+            self._apply_serial_options()
+            # Some boards reboot when a control line changes: give them time.
+            settle = float(getattr(self, "open_settle_s", 0.0) or 0.0)
+            if settle > 0:
+                await asyncio.sleep(settle)
             await self._before_ready()
             self.status = ConnState.READY
             self.last_error = None
