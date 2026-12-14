@@ -56,9 +56,33 @@ export const VisionScreen: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [snapTick, setSnapTick] = useState(0);
   const [streamRetry, setStreamRetry] = useState(0);
+  // Size of the real camera picture in pixels. The ROI numbers are pixels of
+  // that picture, so the frame and the ROI drawing must use the same size.
+  const [frameSize, setFrameSize] = useState({ w: 1280, h: 720 });
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const areaRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Size in CSS pixels of the picture box. It always keeps the camera aspect
+  // ratio, so the picture fills it exactly and nothing is stretched.
+  const [viewSize, setViewSize] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const fit = () => {
+      const rect = el.getBoundingClientRect();
+      const availW = rect.width - 12;
+      const availH = rect.height - 12;
+      if (availW <= 0 || availH <= 0) return;
+      const scale = Math.min(availW / frameSize.w, availH / frameSize.h);
+      setViewSize({ w: Math.round(frameSize.w * scale), h: Math.round(frameSize.h * scale) });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [frameSize]);
   const [dragHandle, setDragHandle] = useState<"center" | "inner" | "outer" | null>(null);
 
   useEffect(() => {
@@ -188,18 +212,19 @@ export const VisionScreen: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  // Drag ROI circle handles (center, inner, outer) in 640x480 space for Engineer
+  // Drag ROI circle handles (center, inner, outer) in camera pixels for Engineer
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragHandle || !isEngineer || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
-    const px = Math.round(Math.max(40, Math.min(600, ((e.clientX - rect.left) / rect.width) * 640)));
-    const py = Math.round(Math.max(40, Math.min(440, ((e.clientY - rect.top) / rect.height) * 480)));
+    const px = Math.round(Math.max(0, Math.min(frameSize.w, ((e.clientX - rect.left) / rect.width) * frameSize.w)));
+    const py = Math.round(Math.max(0, Math.min(frameSize.h, ((e.clientY - rect.top) / rect.height) * frameSize.h)));
+    const maxRadius = Math.round(Math.min(frameSize.w, frameSize.h) / 2);
     if (dragHandle === "center") {
       setCal((c) => ({ ...c, cx: px, cy: py }));
     } else if (dragHandle === "inner") {
       setCal((c) => ({ ...c, r_inner: Math.max(20, Math.min(c.r_outer - 8, Math.round(Math.hypot(px - c.cx, py - c.cy)))) }));
     } else if (dragHandle === "outer") {
-      setCal((c) => ({ ...c, r_outer: Math.max(c.r_inner + 8, Math.min(220, Math.round(Math.hypot(px - c.cx, py - c.cy)))) }));
+      setCal((c) => ({ ...c, r_outer: Math.max(c.r_inner + 8, Math.min(maxRadius, Math.round(Math.hypot(px - c.cx, py - c.cy)))) }));
     }
   };
 
@@ -321,6 +346,7 @@ export const VisionScreen: React.FC = () => {
           </div>
 
           <div
+            ref={areaRef}
             style={{
               flex: 1,
               minHeight: 0,
@@ -335,16 +361,22 @@ export const VisionScreen: React.FC = () => {
             <div
               style={{
                 position: "relative",
-                aspectRatio: "4 / 3",
-                height: "100%",
-                maxWidth: "100%",
-                maxHeight: "100%",
+                width: viewSize.w || undefined,
+                height: viewSize.h || undefined,
                 background: "var(--bg-1)",
               }}
             >
               <img
                 src={imgSrc}
                 alt="Inspection Camera"
+                onLoad={(e) => {
+                  // Use the real picture size, so the frame and the ROI drawing
+                  // never stretch or shrink the picture.
+                  const t = e.currentTarget;
+                  if (t.naturalWidth && (t.naturalWidth !== frameSize.w || t.naturalHeight !== frameSize.h)) {
+                    setFrameSize({ w: t.naturalWidth, h: t.naturalHeight });
+                  }
+                }}
                 onError={() => {
                   // The stream can drop when the cable or the phone app stops.
                   // Ask for a fresh stream one second later instead of a dead picture.
@@ -357,7 +389,7 @@ export const VisionScreen: React.FC = () => {
               {isEngineer && (
                 <svg
                   ref={svgRef}
-                  viewBox="0 0 640 480"
+                  viewBox={`0 0 ${frameSize.w} ${frameSize.h}`}
                   onPointerMove={handleSvgPointerMove}
                   onPointerUp={() => setDragHandle(null)}
                   onPointerLeave={() => setDragHandle(null)}

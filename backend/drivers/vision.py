@@ -68,6 +68,22 @@ def ensure_usb_avc_forward(url: str) -> None:
         return
 
 
+def stretch_up(frame: np.ndarray, scale: float) -> np.ndarray:
+    """Make a ring that is seen at an angle round again.
+
+    A camera that looks at the plate from the side turns the round bearing into
+    a wide ellipse. Stretching the picture up by the same ratio turns the ring
+    back into a circle, so one radius fits all the way round it.
+    """
+    if not scale or abs(float(scale) - 1.0) < 0.01:
+        return frame
+    h, w = frame.shape[:2]
+    new_h = int(round(h * float(scale)))
+    if new_h <= 0 or new_h == h:
+        return frame
+    return cv2.resize(frame, (w, new_h), interpolation=cv2.INTER_LINEAR)
+
+
 def _open_capture(url: str) -> cv2.VideoCapture:
     """Open a camera/video URL with OpenCV defaults that fit live streams."""
     cap = cv2.VideoCapture(url)
@@ -152,6 +168,7 @@ class MjpegVisionSource:
                         self.status = ConnState.DISCONNECTED
                         self.last_error = "Camera stream read interrupted"
                         break
+                    frame = stretch_up(frame, getattr(self.cfg, "aspect_y_scale", 1.0))
                     with self._lock:
                         self._latest_frame = frame
                         self.last_frame_ts = time.time()

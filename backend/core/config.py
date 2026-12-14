@@ -162,6 +162,10 @@ class VisionThresholdsConfig(BaseModel):
 class VisionConfig(BaseModel):
     camera_model: str = "USB AVC Streamer on phone (H.264 over USB)"
     stream_url: str = "tcp://127.0.0.1:8899"
+    # Stretch the picture up by this factor before it is used or shown.
+    # A camera that looks at the plate from the side turns the round bearing
+    # into a wide ellipse. 1.0 keeps the camera picture as it comes.
+    aspect_y_scale: float = Field(1.0, ge=0.5, le=4.0)
     led_output: str = "inspection_led"
     led_settle_ms: int = 150
     capture_timeout_s: float = 3.0
