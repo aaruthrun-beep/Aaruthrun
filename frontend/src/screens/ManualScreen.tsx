@@ -27,6 +27,9 @@ export const ManualScreen: React.FC = () => {
   const axesList = Object.entries(config?.axes ?? {});
 
   const [stepSize, setStepSize] = useState<number>(10);
+  // Per-axis typed jog amount in the axis's own units (mm or deg). Absent
+  // means "use the Step preset".
+  const [customStep, setCustomStep] = useState<Record<string, string>>({});
   const [feedMult, setFeedMult] = useState<number>(0.7);
   // Per-axis operator speed override, typed in display units (mm/min or deg/s).
   // Empty/absent means "use the Slow/Med/Fast preset".
@@ -106,6 +109,15 @@ export const ManualScreen: React.FC = () => {
         selCfg.units
       )}`
     : "";
+
+  // Effective jog amount for an axis: the typed custom step if present and
+  // positive, otherwise the Step preset.
+  const stepFor = (axisName: string): number => {
+    const text = customStep[axisName];
+    if (text === undefined || text.trim() === "") return stepSize;
+    const v = Number(text);
+    return Number.isFinite(v) && v > 0 ? v : stepSize;
+  };
 
   const jogAxis = (axis: string, delta: number) => {
     setSelectedAxis(axis);
@@ -334,14 +346,41 @@ export const ManualScreen: React.FC = () => {
               {STEP_SIZES.map((s) => (
                 <button
                   key={s}
-                  className={`btn-seg mono ${stepSize === s ? "active" : ""}`}
+                  className={`btn-seg mono ${customStep[selectedAxis] === undefined && stepSize === s ? "active" : ""}`}
                   style={{ minHeight: "38px", padding: "3px 10px", fontSize: "14px" }}
-                  onClick={() => setStepSize(s)}
+                  onClick={() => {
+                    setStepSize(s);
+                    setCustomStep((prev) => {
+                      if (!(selectedAxis in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[selectedAxis];
+                      return next;
+                    });
+                  }}
                 >
                   {s} {selUnit}
                 </button>
               ))}
             </div>
+
+            {/* Custom jog amount for the selected axis (mm or deg by axis unit). */}
+            <input
+              type="number"
+              step="any"
+              min={0}
+              disabled={estopActive}
+              title={`Custom jog amount for ${selCfg?.label ?? selectedAxis} in ${selUnit}. The −/+ jog buttons (or Enter) move by this amount.`}
+              value={customStep[selectedAxis] ?? String(stepSize)}
+              onChange={(e) => setCustomStep((prev) => ({ ...prev, [selectedAxis]: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !jogDisabled) jogAxis(selectedAxis, stepFor(selectedAxis));
+              }}
+              className="mono"
+              style={{ width: "92px", minHeight: "38px", padding: "3px 8px", fontSize: "14px" }}
+            />
+            <span className="mono" style={{ fontSize: "12px", color: "var(--text-dim)" }}>
+              {selUnit} custom
+            </span>
 
             <span style={{ fontSize: "14px", color: "var(--text-1)", fontWeight: 600, marginLeft: "6px" }}>Speed</span>
             <div className="btn-segmented-group">
@@ -402,6 +441,7 @@ export const ManualScreen: React.FC = () => {
               const maxT = ax.max_travel ?? 100;
               const pct = Math.min(100, Math.max(0, ((p - minT) / Math.max(1, maxT - minT)) * 100));
               const isSelected = name === selectedAxis;
+              const step = stepFor(name);
 
               return (
                 <div
@@ -470,13 +510,13 @@ export const ManualScreen: React.FC = () => {
                     disabled={jogDisabled}
                     onClick={(e) => {
                       e.stopPropagation();
-                      jogAxis(name, -stepSize);
+                      jogAxis(name, -step);
                     }}
                     style={{ minHeight: "48px", minWidth: "96px", padding: "4px 8px", fontSize: "14px" }}
                   >
                     <IconArrowLeft size={14} />
                     <span className="mono">
-                      -{stepSize} {unit}
+                      -{step} {unit}
                     </span>
                   </button>
 
@@ -485,12 +525,12 @@ export const ManualScreen: React.FC = () => {
                     disabled={jogDisabled}
                     onClick={(e) => {
                       e.stopPropagation();
-                      jogAxis(name, stepSize);
+                      jogAxis(name, step);
                     }}
                     style={{ minHeight: "48px", minWidth: "96px", padding: "4px 8px", fontSize: "14px" }}
                   >
                     <span className="mono">
-                      +{stepSize} {unit}
+                      +{step} {unit}
                     </span>
                     <IconArrowRight size={14} />
                   </button>
