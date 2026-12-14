@@ -38,8 +38,13 @@ export const VisionScreen: React.FC = () => {
     ball_r_max: 26,
     hough_p2: 22,
     ball_v_min: 115,
+    ball_v_max: 70,
     ball_s_max: 140,
+    h_min: 0,
+    h_max: 179,
+    s_min: 0,
     s_max: 120,
+    v_min: 0,
     v_max: 75,
     min_crown_area: 3500,
     min_presence_edges: 500,
@@ -50,6 +55,7 @@ export const VisionScreen: React.FC = () => {
   });
   const [busy, setBusy] = useState(false);
   const [snapTick, setSnapTick] = useState(0);
+  const [streamRetry, setStreamRetry] = useState(0);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -68,8 +74,13 @@ export const VisionScreen: React.FC = () => {
         ball_r_max: config.vision.thresholds.ball_r_max ?? 26,
         hough_p2: config.vision.thresholds.hough_p2 ?? 22,
         ball_v_min: config.vision.thresholds.ball_v_min ?? 115,
+        ball_v_max: config.vision.thresholds.ball_v_max ?? 70,
         ball_s_max: config.vision.thresholds.ball_s_max ?? 140,
+        h_min: config.vision.thresholds.h_min ?? 0,
+        h_max: config.vision.thresholds.h_max ?? 179,
+        s_min: config.vision.thresholds.s_min ?? 0,
         s_max: config.vision.thresholds.s_max ?? 120,
+        v_min: config.vision.thresholds.v_min ?? 0,
         v_max: config.vision.thresholds.v_max ?? 75,
         min_crown_area: config.vision.thresholds.min_crown_area ?? 3500,
         min_presence_edges: config.vision.thresholds.min_presence_edges ?? 500,
@@ -94,11 +105,8 @@ export const VisionScreen: React.FC = () => {
     loadHistory();
   }, [telemetry.counts.total]);
 
-  useEffect(() => {
-    if (!liveMode) return;
-    const id = window.setInterval(() => setSnapTick((t) => t + 1), 600);
-    return () => window.clearInterval(id);
-  }, [liveMode]);
+  // Live view no longer asks for one picture at a time: it holds one MJPEG
+  // response open, so the picture changes as fast as the camera sends frames.
 
   const triggerInspect = async () => {
     setBusy(true);
@@ -205,9 +213,13 @@ export const VisionScreen: React.FC = () => {
   const latestVerdict = previewSummary?.verdict ?? telemetry.vision.last_verdict;
   const latestChecks = previewSummary?.checks ?? telemetry.vision.checks ?? [];
   const maskParam = showMask ? "&mask=1" : "";
-  const imgSrc = liveMode
-    ? `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`
-    : telemetry.vision.last_image || `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`;
+  // A loaded sample is a still picture: show it once, do not stream it.
+  const liveStream = liveMode && !sampleActive;
+  const imgSrc = liveStream
+    ? `/vision/mjpeg?annotated=1${maskParam}&r=${streamRetry}`
+    : liveMode
+      ? `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`
+      : telemetry.vision.last_image || `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`;
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "56% minmax(0, 1fr)", gap: "var(--gap)", height: "100%", minHeight: 0 }}>
@@ -333,6 +345,11 @@ export const VisionScreen: React.FC = () => {
               <img
                 src={imgSrc}
                 alt="Inspection Camera"
+                onError={() => {
+                  // The stream can drop when the cable or the phone app stops.
+                  // Ask for a fresh stream one second later instead of a dead picture.
+                  if (liveStream) window.setTimeout(() => setStreamRetry((r) => r + 1), 1000);
+                }}
                 style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
               />
 
@@ -542,10 +559,16 @@ export const VisionScreen: React.FC = () => {
                 ["r_outer", "ROI outer radius (px)"],
                 ["ball_r_min", "Ball radius min (px)"],
                 ["ball_r_max", "Ball radius max (px)"],
-                ["ball_v_min", "Ball brightness min"],
-                ["ball_s_max", "Ball saturation max"],
+                ...(cal.ball_mode === 1
+                  ? ([["ball_v_min", "Ball brightness min"], ["ball_s_max", "Ball saturation max"]] as const)
+                  : []),
+                ...(cal.ball_mode === 2 ? ([["ball_v_max", "Ball brightness max"]] as const) : []),
+                ["h_min", "Crown hue min"],
+                ["h_max", "Crown hue max (red: 168→12)"],
+                ["s_min", "Crown saturation min"],
                 ["s_max", "Crown saturation max"],
-                ["v_max", "Crown darkness max"],
+                ["v_min", "Crown brightness min"],
+                ["v_max", "Crown brightness max"],
                 ["consensus_frames", "Consensus frames"],
                 ["min_luma", "ROI lighting min"],
                 ["max_luma", "ROI lighting max"],
@@ -576,6 +599,7 @@ export const VisionScreen: React.FC = () => {
                 style={{ minHeight: "32px", padding: "2px 6px", fontSize: "14px" }}
               >
                 <option value={1}>Metallic crescent reflection</option>
+                <option value={2}>Dark ball blobs</option>
                 <option value={0}>Hough circular edges</option>
               </select>
             </label>

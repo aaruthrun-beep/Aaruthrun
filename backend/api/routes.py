@@ -97,6 +97,7 @@ class VisionCalibrateReq(BaseModel):
     ball_r_max: int | None = None
     hough_p2: int | None = None
     ball_v_min: int | None = None
+    ball_v_max: int | None = None
     ball_s_max: int | None = None
     h_min: int | None = None
     h_max: int | None = None
@@ -586,32 +587,56 @@ async def vision_latest_jpeg(
         raise HTTPException(status_code=503, detail="Camera frame unavailable")
     cache_key = (seq, id(engine.cfg.vision))
     cache: dict[tuple[bool, bool], tuple[tuple[int, int], bytes]] = request.app.state.jpeg_cache
+    # Never let a browser keep an old picture: the URL is the same, the frame is not.
+    headers = {"Cache-Control": "no-store, must-revalidate"}
     cached = cache.get((annotated, mask))
     if cached and cached[0] == cache_key:
-        return FastAPIResponse(content=cached[1], media_type="image/jpeg")
+        return FastAPIResponse(content=cached[1], media_type="image/jpeg", headers=headers)
     jpeg = await _encode_frame_jpeg(engine, frame, annotated, mask, 85)
     cache[(annotated, mask)] = (cache_key, jpeg)
-    return FastAPIResponse(content=jpeg, media_type="image/jpeg")
+    return FastAPIResponse(content=jpeg, media_type="image/jpeg", headers=headers)
 
 
 @router.get("/vision/mjpeg")
 async def vision_mjpeg(
+    request: Request,
     annotated: bool = Query(True),
     mask: bool = Query(False),
     engine: MachineEngine = Depends(get_engine),
 ) -> StreamingResponse:
+    """Live view: push every new frame to the page as one open response.
+
+    A snapshot poll costs one full inspect + JPEG encode per request, so the
+    page could only show 1-2 frames per second. This stream sends a new frame
+    as soon as the camera has one, and the encoded JPEG is shared through the
+    same cache as /vision/latest.jpg so two viewers do not double the work.
+    """
+    cache: dict[tuple[bool, bool], tuple[tuple[int, int], bytes]] = request.app.state.jpeg_cache
+
     async def frame_gen():
         last_key: tuple[int, int] | None = None
-        while True:
-            frame, seq = engine.get_active_vision_frame()
-            key = (seq, id(engine.cfg.vision))
-            if frame is not None and key != last_key:
-                jpeg = await _encode_frame_jpeg(engine, frame, annotated, mask, 75)
-                last_key = key
-                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-            await asyncio.sleep(0.15)
+        try:
+            while True:
+                frame, seq = engine.get_active_vision_frame()
+                key = (seq, id(engine.cfg.vision))
+                if frame is not None and key != last_key:
+                    cached = cache.get((annotated, mask))
+                    if cached and cached[0] == key:
+                        jpeg = cached[1]
+                    else:
+                        jpeg = await _encode_frame_jpeg(engine, frame, annotated, mask, 75)
+                        cache[(annotated, mask)] = (key, jpeg)
+                    last_key = key
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                await asyncio.sleep(0.08)
+        except asyncio.CancelledError:
+            raise
 
-    return StreamingResponse(frame_gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+    return StreamingResponse(
+        frame_gen(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, must-revalidate"},
+    )
 
 
 # ----------------------------------------------------------------------
