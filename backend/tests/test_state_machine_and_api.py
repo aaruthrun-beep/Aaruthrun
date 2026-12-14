@@ -383,6 +383,38 @@ def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> 
         assert pos == 10.0
 
 
+def test_relative_move_step(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    rel = {
+        "name": "relprog", "description": "relative", "cycle_count": 1,
+        "batch_pause_s": 1, "ball_count": 7,
+        "steps": [
+            {"id": 1, "name": "Go to 100", "subsystem": "transfer", "action": "move",
+             "params": {"axis": "transfer_x", "to": 100.0, "feed": 3000},
+             "wait": "move_complete", "timeout": 10.0, "on_timeout": "halt"},
+            {"id": 2, "name": "Step +25", "subsystem": "transfer", "action": "move",
+             "params": {"axis": "transfer_x", "delta": 25.0, "feed": 3000},
+             "wait": "move_complete", "timeout": 10.0, "on_timeout": "halt"},
+        ],
+    }
+    (recipes_dir / "relprog.yaml").write_text(yaml.safe_dump(rel), encoding="utf-8")
+    with TestClient(app) as client:
+        assert client.post("/cmd/home").status_code == 200
+        assert client.post("/recipes/relprog/activate").status_code == 200
+        assert client.post("/cmd/start").status_code == 200
+        deadline = time.time() + 30.0
+        pos = None
+        while time.time() < deadline:
+            with client.websocket_connect("/ws") as ws:
+                snap = ws.receive_json()
+            pos = snap["axes"]["transfer_x"]["pos"]
+            if snap["machine"]["state"] == "IDLE" and pos == 125.0:
+                break
+            time.sleep(0.25)
+        assert pos == 125.0
+
+
 def test_reset_turns_all_relays_off(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)

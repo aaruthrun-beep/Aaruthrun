@@ -71,17 +71,39 @@ function moveTargets(params: Record<string, unknown> | undefined): Array<{ axis:
     }));
   }
   const ax = String(p.axis ?? "");
-  return ax ? [{ axis: ax, to: Number(p.to) }] : [];
+  return ax ? [{ axis: ax, to: Number(p.to ?? p.delta ?? 0) }] : [];
+}
+
+function moveDeltas(params: Record<string, unknown> | undefined): Array<{ axis: string; delta: number }> {
+  const p = params || {};
+  const deltasParam = p.deltas;
+  if (deltasParam && typeof deltasParam === "object" && !Array.isArray(deltasParam)) {
+    return Object.entries(deltasParam as Record<string, unknown>).map(([axis, delta]) => ({
+      axis,
+      delta: Number(delta),
+    }));
+  }
+  const ax = String(p.axis ?? "");
+  return ax && p.delta !== undefined ? [{ axis: ax, delta: Number(p.delta) }] : [];
 }
 
 function summarizeStepParams(step: RecipeStep, axesCfg?: Record<string, { label: string; units: string }>): string {
   const p = step.params || {};
   switch (step.action) {
     case "move": {
+      const deltas = moveDeltas(p);
+      const unit = axisUnit(axesCfg?.[String(p.axis ?? "")]?.units);
+      const feedRaw = Number(p.feed ?? 3000);
+      if (deltas.length > 0) {
+        const parts = deltas.map((t) => {
+          const info = axesCfg?.[t.axis];
+          const sign = t.delta >= 0 ? "+" : "";
+          return `${info?.label ?? t.axis} ${sign}${t.delta} ${axisUnit(info?.units)}`;
+        });
+        return `Relative: ${parts.join(", ")} @ ${feedToDisplay(feedRaw, unit)} ${speedUnitLabel(unit)}`;
+      }
       const targets = moveTargets(p);
       if (targets.length === 0) return "Move (no target)";
-      const unit = axisUnit(axesCfg?.[targets[0].axis]?.units);
-      const feedRaw = Number(p.feed ?? 3000);
       const parts = targets.map((t) => {
         const info = axesCfg?.[t.axis];
         return `${info?.label ?? t.axis} -> ${t.to} ${axisUnit(info?.units)}`;
@@ -259,8 +281,9 @@ export const RecipeIoScreen: React.FC = () => {
         errs[idx] = "Timeout must be > 0 s";
       } else if (st.action === "move") {
         const targets = moveTargets(st.params);
-        if (targets.length === 0) {
-          errs[idx] = "Move needs an axis and a target";
+        const deltas = moveDeltas(st.params);
+        if (targets.length === 0 && deltas.length === 0) {
+          errs[idx] = "Move needs an axis and a target (or delta)";
         }
         for (const t of targets) {
           const axCfg = config?.axes[t.axis];
@@ -270,6 +293,17 @@ export const RecipeIoScreen: React.FC = () => {
           }
           if (!Number.isFinite(t.to)) {
             errs[idx] = `${axCfg.label} target is not a number`;
+            break;
+          }
+        }
+        for (const t of deltas) {
+          const axCfg = config?.axes[t.axis];
+          if (!axCfg) {
+            errs[idx] = `Unknown axis \"${t.axis}\"`;
+            break;
+          }
+          if (!Number.isFinite(t.delta)) {
+            errs[idx] = `${axCfg.label} delta is not a number`;
             break;
           }
         }
@@ -850,12 +884,39 @@ export const RecipeIoScreen: React.FC = () => {
                                     </option>
                                   ))}
                                 </select>
+                                <div className="btn-segmented-group">
+                                  <button
+                                    className={`btn-seg ${step.params.delta === undefined ? "active" : ""}`}
+                                    onClick={() => {
+                                      const next: Record<string, unknown> = { ...step.params };
+                                      delete next.delta;
+                                      if (next.to === undefined) next.to = 0;
+                                      updateStep(idx, { params: next });
+                                    }}
+                                    style={{ minHeight: "36px", padding: "2px 8px", fontSize: "13px" }}
+                                  >
+                                    Abs
+                                  </button>
+                                  <button
+                                    className={`btn-seg ${step.params.delta !== undefined ? "active" : ""}`}
+                                    onClick={() => {
+                                      const next: Record<string, unknown> = { ...step.params };
+                                      delete next.to;
+                                      if (next.delta === undefined) next.delta = 0;
+                                      updateStep(idx, { params: next });
+                                    }}
+                                    style={{ minHeight: "36px", padding: "2px 8px", fontSize: "13px" }}
+                                  >
+                                    Rel ±
+                                  </button>
+                                </div>
                                 <input
                                   type="number"
-                                  value={Number(step.params.to ?? 0)}
-                                  onChange={(e) =>
-                                    updateStep(idx, { params: { ...step.params, to: Number(e.target.value) } })
-                                  }
+                                  value={Number(step.params.delta !== undefined ? step.params.delta : (step.params.to ?? 0))}
+                                  onChange={(e) => {
+                                    const key = step.params.delta !== undefined ? "delta" : "to";
+                                    updateStep(idx, { params: { ...step.params, [key]: Number(e.target.value) } });
+                                  }}
                                   className="mono"
                                   style={{ width: "78px", minHeight: "36px" }}
                                 />

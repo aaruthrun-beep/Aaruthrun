@@ -7,7 +7,7 @@ from contextlib import suppress
 import time
 from typing import TYPE_CHECKING, Any
 
-from backend.core.recipes import RecipeStep, extract_move_targets
+from backend.core.recipes import RecipeStep, extract_move_deltas, extract_move_targets
 from backend.drivers.base import ControllerError
 
 if TYPE_CHECKING:
@@ -109,13 +109,17 @@ class SequenceExecutor:
 
     def _move_timeout(self, params: dict[str, Any]) -> float:
         targets = extract_move_targets(params)
+        deltas = extract_move_deltas(params)
         feed = float(params.get("feed", 3000.0))
         travel_s = 0.0
-        for ax_name, target in targets.items():
+        distances = {ax: abs(t - float(self.engine.axes_state.get(ax, {}).get("pos") or 0.0))
+                     for ax, t in targets.items()}
+        for ax, d in deltas.items():
+            distances[ax] = max(distances.get(ax, 0.0), abs(d))
+        for ax_name, distance in distances.items():
             ax_cfg = self.engine.cfg.axes.get(ax_name)
             if ax_cfg is None:
                 continue
-            current = float(self.engine.axes_state.get(ax_name, {}).get("pos") or 0.0)
             axis_feed = max(
                 ax_cfg.speed_limits.min_feed,
                 min(ax_cfg.speed_limits.max_feed, feed),
@@ -125,7 +129,7 @@ class SequenceExecutor:
             # ~5 s just to reach speed) and faulted moves mid-travel.
             accel = float(getattr(ax_cfg, "accel", 1000.0) or 1000.0)
             ramp_s = (axis_feed / 60.0) / accel if accel > 0 else 0.0
-            travel_s = max(travel_s, abs(target - current) / axis_feed * 60.0 + ramp_s)
+            travel_s = max(travel_s, distance / axis_feed * 60.0 + ramp_s)
         return travel_s + MOVE_MARGIN_S
 
     def _classify_alarm(self, step: RecipeStep, exc: BaseException) -> str:
@@ -151,6 +155,14 @@ class SequenceExecutor:
 
         if step.action == "move":
             targets = extract_move_targets(p)
+            deltas = extract_move_deltas(p)
+            if deltas:
+                # Relative move: resolve against the live position when the
+                # step runs, so a program can step by an amount rather than to
+                # a fixed point.
+                for ax_name, delta in deltas.items():
+                    current = float(self.engine.axes_state.get(ax_name, {}).get("pos") or 0.0)
+                    targets[ax_name] = current + delta
             feed = float(p.get("feed", 3000.0))
             await self.engine.move_logical_axes(targets, feed, wait=True)
 

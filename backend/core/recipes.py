@@ -22,6 +22,19 @@ def extract_move_targets(params: dict[str, Any]) -> dict[str, float]:
     return {}
 
 
+def extract_move_deltas(params: dict[str, Any]) -> dict[str, float]:
+    """Relative move amounts: `{axis, delta}` or `{deltas: {axis: delta}}`.
+
+    A step with deltas moves that far from wherever the axis is when the
+    step runs, instead of to an absolute target.
+    """
+    if "deltas" in params and isinstance(params["deltas"], dict):
+        return {str(ax): float(val) for ax, val in params["deltas"].items()}
+    if "axis" in params and "delta" in params:
+        return {str(params["axis"]): float(params["delta"])}
+    return {}
+
+
 class RecipeValidationError(ValueError):
     """Raised when a recipe fails structural or machine-bounds validation."""
 
@@ -100,12 +113,18 @@ def validate_recipe_against_machine(recipe: Recipe, cfg: MachineConfig) -> list[
         p = step.params
         if step.action == "move":
             targets = extract_move_targets(p)
-            if not targets:
-                errors.append(f"Step {step.id}: move requires {{axis, to}} or {{axes: {{...}}}}")
+            deltas = extract_move_deltas(p)
+            if not targets and not deltas:
+                errors.append(
+                    f"Step {step.id}: move requires {{axis, to}}, {{axes: {{...}}}}, "
+                    f"{{axis, delta}} or {{deltas: {{...}}}}"
+                )
                 continue
+            if targets and deltas:
+                errors.append(f"Step {step.id}: use either absolute targets or deltas, not both")
 
             feed = p.get("feed")
-            for ax_name, pos in targets.items():
+            for ax_name in {**targets, **deltas}:
                 if ax_name not in cfg.axes:
                     errors.append(f"Step {step.id}: unknown logical axis '{ax_name}'")
                     continue
