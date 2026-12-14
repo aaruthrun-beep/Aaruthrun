@@ -501,7 +501,10 @@ class GrblController(SerialController):
         return {axis: axis in pins for axis in ("X", "Y", "Z", "A", "B", "C")}
 
     async def read_settings(self, *, force: bool = True) -> dict[str, str]:
-        if not force and self._settings:
+        # force=False returns the cache without sending (see Marlin driver):
+        # diagnostics polls this continuously, and re-sending $$ on an empty
+        # cache queues a timeout cycle behind every poll.
+        if not force:
             return dict(self._settings)
         resp = await self.send("$$", timeout=5.0)
         if not resp.ok:

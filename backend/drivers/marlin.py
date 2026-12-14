@@ -422,9 +422,15 @@ class MarlinController(SerialController):
         return dict(self._endstops)
 
     async def read_settings(self, *, force: bool = True) -> dict[str, str]:
-        if not force and self._settings:
+        # force=False must NOT send: the diagnostics endpoint polls this every
+        # ~1.5 s, and with an empty cache (e.g. after an M92/M500 cleared it,
+        # or a board that never answers) that queued an M503 timeout cycle
+        # forever -- spamming the log and starving the watchdog/poll loop.
+        # Return whatever is cached (possibly empty); explicit refreshes use
+        # force=True.
+        if not force:
             return dict(self._settings)
-        resp = await self.send("M503", timeout=5.0)
+        resp = await self.send("M503", timeout=5.0, quiet=True)
         settings: dict[str, str] = {}
         for idx, line in enumerate(resp.lines):
             clean = line.replace("echo:", "").strip()
