@@ -637,8 +637,6 @@ export const RecipeIoScreen: React.FC = () => {
                   <th style={{ width: "152px" }}>Station</th>
                   <th style={{ width: "122px" }}>Action</th>
                   <th style={{ minWidth: "160px" }}>Parameters</th>
-                  <th style={{ width: "96px" }}>Timeout</th>
-                  <th style={{ width: "120px" }}>On Timeout</th>
                   <th style={{ width: "142px" }}>Row</th>
                 </tr>
               </thead>
@@ -1076,45 +1074,6 @@ export const RecipeIoScreen: React.FC = () => {
                           <span style={{ color: "var(--text-1)" }}>
                             {summarizeStepParams(step, config?.axes)}
                           </span>
-                        )}
-                      </td>
-
-                      {/* Timeout */}
-                      <td>
-                        {isIdle ? (
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0.5"
-                            value={step.timeout}
-                            onChange={(e) => updateStep(idx, { timeout: Number(e.target.value) })}
-                            className="mono"
-                            style={{ width: "70px", minHeight: "36px" }}
-                          />
-                        ) : (
-                          <span className="mono">{step.timeout}s</span>
-                        )}
-                      </td>
-
-                      {/* On Timeout */}
-                      <td>
-                        {isIdle ? (
-                          <select
-                            value={step.on_timeout}
-                            onChange={(e) => updateStep(idx, { on_timeout: e.target.value })}
-                            style={{ width: "100%", minHeight: "36px", fontSize: "14px" }}
-                          >
-                            {["halt", "alarm", "retry:2", "skip"].map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                            {!["halt", "alarm", "retry:2", "skip"].includes(step.on_timeout) && (
-                              <option value={step.on_timeout}>{step.on_timeout}</option>
-                            )}
-                          </select>
-                        ) : (
-                          <span className="mono">{step.on_timeout}</span>
                         )}
                       </td>
 
