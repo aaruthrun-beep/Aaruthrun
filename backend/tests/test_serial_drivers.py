@@ -151,6 +151,59 @@ async def test_marlin_real_driver_protocol_and_disconnect(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_marlin_long_e_move_is_chunked(tmp_path: Path) -> None:
+    """The dispenser rides E but is not an extruder: Marlin blocks single E
+    moves over EXTRUDE_MAXLENGTH ("too long extrusion prevented"). A long
+    E move must be sent as <=150-unit segments ending at the target."""
+    loopback = LoopbackEndpoint()
+    sent_commands: list[str] = []
+
+    async def fake_device() -> None:
+        loopback.send_to_host("start\necho:Marlin 2.1.3\n")
+        while not loopback.closed:
+            raw = await loopback.dev_reader.readline()
+            if not raw:
+                break
+            cmd = raw.decode().strip()
+            sent_commands.append(cmd)
+            if cmd == "M114":
+                loopback.send_to_host("X:0.00 Y:0.00 Z:0.00 E:90.00 Count X:0 Y:0 Z:0\nok\n")
+            else:
+                loopback.send_to_host("ok\n")
+
+    dev_task = asyncio.create_task(fake_device())
+    cfg = SerialControllerConfig(
+        serial_port="/dev/serial/by-id/usb-test-marlin",
+        baudrate=115200,
+        poll_idle_hz=2.0,
+        poll_moving_hz=5.0,
+    )
+    ctrl = MarlinController(
+        cfg,
+        SerialLogBuffer("test_marlin_echunk", tmp_path),
+        stream_factory=lambda _p, _b: (loopback.host_reader, loopback.host_writer),
+    )
+    await ctrl.connect()
+    pos = await ctrl.get_position()
+    assert pos["E"] == 90.0
+
+    sent_commands.clear()
+    await ctrl.move({"E": 3220.0}, feed=1260.0)
+
+    e_moves = [c for c in sent_commands if c.startswith("G1 E")]
+    assert e_moves, sent_commands
+    prev = 90.0
+    for cmd in e_moves:
+        value = float(cmd.split("E", 1)[1].split()[0])
+        assert abs(value - prev) <= 150.0, cmd
+        prev = value
+    assert e_moves[-1] == "G1 E3220.000 F1260.0"
+
+    await ctrl.close()
+    dev_task.cancel()
+
+
+@pytest.mark.asyncio
 async def test_marlin_late_m114_report_and_quiet_kwarg(tmp_path: Path) -> None:
     """Marlin flushes the M114 position report AFTER the `ok`.
 

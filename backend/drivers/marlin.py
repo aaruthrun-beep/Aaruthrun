@@ -16,6 +16,7 @@ Serial Protocol Notes (Marlin 2.x):
 from __future__ import annotations
 
 import asyncio
+import math
 from contextlib import suppress
 import re
 import time
@@ -341,17 +342,42 @@ class MarlinController(SerialController):
         finally:
             self._moving = False
 
+    # The ring dispenser rides the E axis but is not an extruder: Marlin
+    # blocks any single E move longer than EXTRUDE_MAXLENGTH (200 units) with
+    # "too long extrusion prevented", and that limit is compile-time only.
+    # Long E travel is therefore sent as <=150-unit segments.
+    _E_SEGMENT_MAX = 150.0
+
     async def move(self, axes: dict[str, float], feed: float) -> None:
         if not axes:
             return
         self._moving = True
         try:
             await self.send("G90", timeout=3.0)
-            parts = [f"{k.upper()}{v:.3f}" for k, v in axes.items()]
-            cmd = f"G1 {' '.join(parts)} F{feed:.1f}"
-            resp = await self.send(cmd, timeout=15.0)
-            if not resp.ok:
-                raise ControllerError(resp.error or f"Marlin move failed: {cmd}")
+            segments: list[dict[str, float]] = []
+            e_key = next((k for k in axes if k.upper() == "E"), None)
+            if e_key is not None:
+                current = float(self._positions.get("E", 0.0))
+                total = float(axes[e_key]) - current
+                chunks = max(1, math.ceil(abs(total) / self._E_SEGMENT_MAX)) if total else 1
+                if chunks > 1:
+                    step = total / chunks
+                    for i in range(1, chunks + 1):
+                        seg: dict[str, float] = (
+                            {k: v for k, v in axes.items() if k.upper() != "E"} if i == 1 else {}
+                        )
+                        seg[e_key] = float(axes[e_key]) if i == chunks else round(current + step * i, 3)
+                        segments.append(seg)
+            if not segments:
+                segments = [dict(axes)]
+            for seg in segments:
+                parts = [f"{k.upper()}{v:.3f}" for k, v in seg.items()]
+                cmd = f"G1 {' '.join(parts)} F{feed:.1f}"
+                resp = await self.send(cmd, timeout=15.0)
+                if not resp.ok:
+                    raise ControllerError(resp.error or f"Marlin move failed: {cmd}")
+                for key, value in seg.items():
+                    self._positions[key.upper()] = float(value)
         finally:
             pass
 
