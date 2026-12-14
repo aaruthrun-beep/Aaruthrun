@@ -120,7 +120,12 @@ class SequenceExecutor:
                 ax_cfg.speed_limits.min_feed,
                 min(ax_cfg.speed_limits.max_feed, feed),
             )
-            travel_s = max(travel_s, abs(target - current) / axis_feed * 60.0)
+            # Trapezoid upper bound: cruise time plus one full ramp to feed.
+            # Ignoring accel underestimated slow-ramp axes (8 mm/s² needs
+            # ~5 s just to reach speed) and faulted moves mid-travel.
+            accel = float(getattr(ax_cfg, "accel", 1000.0) or 1000.0)
+            ramp_s = (axis_feed / 60.0) / accel if accel > 0 else 0.0
+            travel_s = max(travel_s, abs(target - current) / axis_feed * 60.0 + ramp_s)
         return travel_s + MOVE_MARGIN_S
 
     def _classify_alarm(self, step: RecipeStep, exc: BaseException) -> str:

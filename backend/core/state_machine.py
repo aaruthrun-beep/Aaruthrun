@@ -425,7 +425,16 @@ class MachineEngine:
             self._last_alarm_raise_ts[alarm_code] = time.time()
             self.alarm_mgr.raise_alarm(alarm_code, reason)
         self.logger.log_event("ERROR", "fault", alarm_code, reason)
-        if self._cycle_task and not self._cycle_task.done():
+        # Stop the cycle unless WE are the cycle task: a step fault halts from
+        # inside _auto_cycle_loop, and cancelling ourselves aborted this
+        # coroutine before the ALARM transition below -- leaving the machine
+        # stuck in RUNNING with a dead cycle task and a forever-counting step
+        # timer.
+        if (
+            self._cycle_task
+            and not self._cycle_task.done()
+            and self._cycle_task is not asyncio.current_task()
+        ):
             self._cycle_task.cancel()
         with suppress(Exception):
             await self.marlin.hold()

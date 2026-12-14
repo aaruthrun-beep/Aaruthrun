@@ -304,6 +304,47 @@ def test_relay_and_pwm_program_steps(tmp_path: Path) -> None:
         assert r2.status_code == 422, r2.text
 
 
+def test_cycle_step_fault_reaches_alarm_not_stuck_running(tmp_path: Path) -> None:
+    """A step fault halts from inside the cycle task; cancelling that task
+    from _halt_for_fault used to abort the halt before the ALARM transition,
+    leaving the machine stuck in RUNNING with a forever-counting step."""
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    fault_recipe = {
+        "name": "faultprog",
+        "description": "waits forever",
+        "cycle_count": 1,
+        "batch_pause_s": 1,
+        "ball_count": 7,
+        "steps": [
+            {
+                "id": 1,
+                "name": "Wait estop true",
+                "subsystem": "transfer",
+                "action": "wait_input",
+                "params": {"input": "estop", "state": True},
+                "wait": "delay",
+                "timeout": 0.5,
+                "on_timeout": "halt",
+            }
+        ],
+    }
+    (recipes_dir / "faultprog.yaml").write_text(yaml.safe_dump(fault_recipe), encoding="utf-8")
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        assert client.post("/recipes/fast_acceptance/activate").status_code == 200
+        assert client.post("/cmd/home").status_code == 200
+        assert client.post("/recipes/faultprog/activate").status_code == 200
+        assert client.post("/cmd/start").status_code == 200
+        deadline = time.time() + 15.0
+        state = ""
+        while time.time() < deadline:
+            state = client.get("/health").json().get("state", "")
+            if state == "ALARM":
+                break
+            time.sleep(0.25)
+        assert state == "ALARM"
+
+
 def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
