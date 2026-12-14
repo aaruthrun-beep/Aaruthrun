@@ -265,7 +265,16 @@ def test_unplug_controller_alarm_ack_jog_goto_and_estop(tmp_path: Path) -> None:
         assert client.post("/cmd/start").status_code == 200
 
         assert client.post("/sim/disconnect", json={"target": "marlin", "disconnected": True}).status_code == 200
-        time.sleep(0.15)
+        # The CONTROLLER_LOST alarm is raised only after the reconnect grace
+        # expires (~6 s) with the link still down; the cycle's own move
+        # failure may put the machine in ALARM first, so poll for the alarm.
+        deadline = time.time() + 15.0
+        while time.time() < deadline:
+            with client.websocket_connect("/ws") as ws:
+                snap = ws.receive_json()
+            if any(a["code"] == "CONTROLLER_LOST_MARLIN" for a in snap["alarms"]):
+                break
+            time.sleep(0.25)
 
         with client.websocket_connect("/ws") as ws:
             snap = ws.receive_json()

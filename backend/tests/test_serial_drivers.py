@@ -151,6 +151,69 @@ async def test_marlin_real_driver_protocol_and_disconnect(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_marlin_late_m114_report_and_quiet_kwarg(tmp_path: Path) -> None:
+    """Marlin flushes the M114 position report AFTER the `ok`.
+
+    It therefore lands in the *next* command's read loop. The driver used to
+    match the report against the command in flight, threw it away, and kept a
+    stale position -- so every jog recomputed the same absolute target and the
+    axis only ever moved once.
+
+    Also covers `send(..., quiet=True)`: MarlinController.send() dropped that
+    kwarg, raising TypeError inside `suppress(Exception)`, which silently
+    killed both the background M114 poll and the watchdog's M105 probe (the
+    watchdog then flapped the link every few seconds).
+    """
+    loopback = LoopbackEndpoint()
+
+    async def fake_device() -> None:
+        loopback.send_to_host("start\necho:Marlin 2.1.3\n")
+        while not loopback.closed:
+            raw = await loopback.dev_reader.readline()
+            if not raw:
+                break
+            cmd = raw.decode().strip()
+            if cmd == "M114":
+                loopback.send_to_host("ok\n")
+                # The report is flushed after the ack, so it is read by whatever
+                # command the host sends next.
+                await asyncio.sleep(0.02)
+                loopback.send_to_host("X:0.00 Y:0.00 Z:0.00 E:10.00 Count X:0 Y:0 Z:0\n")
+            else:
+                loopback.send_to_host("ok\n")
+
+    dev_task = asyncio.create_task(fake_device())
+    cfg = SerialControllerConfig(
+        serial_port="/dev/serial/by-id/usb-test-marlin-late-report",
+        baudrate=115200,
+        poll_idle_hz=0.5,
+        poll_moving_hz=0.5,
+    )
+    ctrl = MarlinController(
+        cfg,
+        SerialLogBuffer("test_marlin_late", tmp_path),
+        stream_factory=lambda _p, _b: (loopback.host_reader, loopback.host_writer),
+    )
+
+    await ctrl.connect()
+    assert ctrl.status == ConnState.READY
+
+    # Regression: this used to raise TypeError (unexpected keyword 'quiet').
+    resp = await ctrl.send("M114", timeout=2.0, quiet=True)
+    assert resp.ok is True
+
+    # Let the late report land, then drain it with the next command.
+    await asyncio.sleep(0.05)
+    await ctrl.send("G90", timeout=2.0)
+
+    pos = await ctrl.cached_position()
+    assert pos.get("E") == 10.0, f"late M114 report was dropped, positions={pos}"
+
+    await ctrl.close()
+    dev_task.cancel()
+
+
+@pytest.mark.asyncio
 async def test_grbl_real_driver_protocol_and_tbd_guard(tmp_path: Path) -> None:
     # 1. Verify TBD port is never opened as ttyACM0 and enters ERROR state cleanly
     tbd_cfg = SerialControllerConfig(serial_port="/dev/serial/by-id/TBD_GRBL_MEGA_USB_ID")

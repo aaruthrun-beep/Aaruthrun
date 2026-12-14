@@ -131,6 +131,8 @@ export const VisionScreen: React.FC = () => {
 
   // Live view no longer asks for one picture at a time: it holds one MJPEG
   // response open, so the picture changes as fast as the camera sends frames.
+  // The stream is raw by default. Annotating every frame costs ~40 ms on the
+  // UNO Q, so the overlay is only requested for the Mask/calibration view.
 
   const triggerInspect = async () => {
     setBusy(true);
@@ -241,7 +243,9 @@ export const VisionScreen: React.FC = () => {
   // A loaded sample is a still picture: show it once, do not stream it.
   const liveStream = liveMode && !sampleActive;
   const imgSrc = liveStream
-    ? `/vision/mjpeg?annotated=1${maskParam}&r=${streamRetry}`
+    ? showMask
+      ? `/vision/mjpeg?annotated=1&mask=1&r=${streamRetry}`
+      : `/vision/mjpeg?r=${streamRetry}`
     : liveMode
       ? `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`
       : telemetry.vision.last_image || `/vision/latest.jpg?annotated=1${maskParam}&t=${snapTick}`;

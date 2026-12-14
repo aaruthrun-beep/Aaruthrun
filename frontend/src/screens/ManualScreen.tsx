@@ -4,7 +4,7 @@ import { LimitsLivePanel } from "../components/LimitsLivePanel";
 import { SerialConsole } from "../components/SerialConsole";
 import { Panel } from "../components/Panel";
 import { Recipe, RecipeStep, useHmi } from "../store/hmiStore";
-import { axisUnit, feedToDisplay, formatDateTime, speedUnitLabel } from "../utils/format";
+import { axisUnit, displayToFeed, feedToDisplay, formatDateTime, speedUnitLabel } from "../utils/format";
 
 const STEP_SIZES = [0.1, 1, 10, 50];
 const FEED_PRESETS = [
@@ -28,6 +28,9 @@ export const ManualScreen: React.FC = () => {
 
   const [stepSize, setStepSize] = useState<number>(10);
   const [feedMult, setFeedMult] = useState<number>(0.7);
+  // Per-axis operator speed override, typed in display units (mm/min or deg/s).
+  // Empty/absent means "use the Slow/Med/Fast preset".
+  const [customFeed, setCustomFeed] = useState<Record<string, string>>({});
   const [selectedAxis, setSelectedAxis] = useState<string>("transfer_x");
   const [gotoTarget, setGotoTarget] = useState<string>("0");
   const [busy, setBusy] = useState(false);
@@ -80,10 +83,33 @@ export const ManualScreen: React.FC = () => {
   const selSpeedUnit = speedUnitLabel(selCfg?.units);
   const selBaseFeed = selCfg?.home_feed ?? 2400;
 
+  // Effective feed (firmware units/min) for an axis: the typed override if
+  // present, otherwise the preset multiplier. The typed value is clamped to
+  // the axis speed_limits from machine.yaml so an operator cannot command a
+  // feed the machine is not allowed to run.
+  const feedFor = (axisName: string): number => {
+    const axCfg = config?.axes[axisName];
+    const fallback = Math.round((axCfg?.home_feed ?? 2400) * feedMult);
+    const text = customFeed[axisName];
+    if (text === undefined || text.trim() === "" || !axCfg) return fallback;
+    const disp = Number(text);
+    if (!Number.isFinite(disp)) return fallback;
+    const feed = displayToFeed(disp, axCfg.units);
+    const { min_feed, max_feed } = axCfg.speed_limits;
+    return Math.min(max_feed, Math.max(min_feed, feed));
+  };
+
+  // Display-unit range hint for the speed box of the selected axis.
+  const selSpeedRange = selCfg
+    ? `${feedToDisplay(selCfg.speed_limits.min_feed, selCfg.units)}–${feedToDisplay(
+        selCfg.speed_limits.max_feed,
+        selCfg.units
+      )}`
+    : "";
+
   const jogAxis = (axis: string, delta: number) => {
     setSelectedAxis(axis);
-    const axCfg = config?.axes[axis];
-    const feed = Math.round((axCfg?.home_feed ?? 2400) * feedMult);
+    const feed = feedFor(axis);
     setJogQueue((n) => n + 1);
     jogChain.current = jogChain.current
       .catch(() => undefined)
@@ -104,7 +130,7 @@ export const ManualScreen: React.FC = () => {
       pushFeedback("alarm", "Enter a valid numeric target position");
       return;
     }
-    const feed = Math.round((selCfg?.home_feed ?? 2400) * feedMult);
+    const feed = feedFor(selectedAxis);
     setBusy(true);
     try {
       await apiCall("/manual/jog", { method: "POST", body: { axis: selectedAxis, target: num, feed } });
@@ -151,7 +177,7 @@ export const ManualScreen: React.FC = () => {
         params: {
           axis: selectedAxis,
           to: savedPos,
-          feed: Math.round(axCfg.home_feed * feedMult),
+          feed: feedFor(selectedAxis),
         },
         wait: "move_complete",
         timeout: 5.0,
@@ -321,20 +347,47 @@ export const ManualScreen: React.FC = () => {
             <div className="btn-segmented-group">
               {FEED_PRESETS.map((f) => {
                 const disp = feedToDisplay(selBaseFeed * f.mult, selCfg?.units);
+                // A preset click drops the typed override for the selected axis.
+                const active = customFeed[selectedAxis] === undefined && feedMult === f.mult;
                 return (
                   <button
                     key={f.label}
-                    className={`btn-seg mono ${feedMult === f.mult ? "active" : ""}`}
+                    className={`btn-seg mono ${active ? "active" : ""}`}
                     style={{ minHeight: "38px", padding: "3px 10px", fontSize: "14px" }}
-                    onClick={() => setFeedMult(f.mult)}
+                    onClick={() => {
+                      setFeedMult(f.mult);
+                      setCustomFeed((prev) => {
+                        if (!(selectedAxis in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[selectedAxis];
+                        return next;
+                      });
+                    }}
                   >
                     {f.label} {disp}
                   </button>
                 );
               })}
             </div>
+
+            {/* Exact numeric speed for the selected axis (display units). */}
+            <input
+              type="number"
+              step="any"
+              min={selCfg ? feedToDisplay(selCfg.speed_limits.min_feed, selCfg.units) : undefined}
+              max={selCfg ? feedToDisplay(selCfg.speed_limits.max_feed, selCfg.units) : undefined}
+              disabled={estopActive}
+              title={`Exact jog speed for ${selCfg?.label ?? selectedAxis} (${selSpeedUnit}). Allowed: ${selSpeedRange}`}
+              value={customFeed[selectedAxis] ?? String(feedToDisplay(selBaseFeed * feedMult, selCfg?.units))}
+              onChange={(e) => setCustomFeed((prev) => ({ ...prev, [selectedAxis]: e.target.value }))}
+              className="mono"
+              style={{ width: "92px", minHeight: "38px", padding: "3px 8px", fontSize: "14px" }}
+            />
             <span className="mono" style={{ fontSize: "12px", color: "var(--text-dim)" }}>
               {selSpeedUnit}
+            </span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--text-dim)" }}>
+              {selSpeedRange}
             </span>
           </div>
 

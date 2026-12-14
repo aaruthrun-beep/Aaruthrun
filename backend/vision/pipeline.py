@@ -364,6 +364,12 @@ class VisionPipeline:
                 or r > 1.6 * cfg_r
             ):
                 r = 0
+            elif r:
+                # Locked ROI: the fitted circle wanders between the groove and
+                # the seal edge (114-146 px on the same part), which scaled the
+                # annulus and dropped balls at the outer edge. Keep the
+                # calibrated radius; only the centre may follow the fit.
+                r = int(round(cfg_r))
         if r:
             if self._ring is None:
                 self._ring = (int(cx), int(cy), int(r))
@@ -375,10 +381,14 @@ class VisionPipeline:
                 if math.hypot(cx - px, cy - py) > max(12.0, 0.3 * r):
                     self._ring = (int(cx), int(cy), int(r))
                 else:
+                    # Ease 0.35, not halfway: on the torch-lit feed the Hough
+                    # centre alternates between two edges ~15 px apart, and a
+                    # 0.5 ease oscillated the annulus enough to flip 7/6 balls
+                    # between consecutive inspections.
                     self._ring = (
-                        int(round(px + 0.5 * (cx - px))),
-                        int(round(py + 0.5 * (cy - py))),
-                        int(round(pr + 0.5 * (r - pr))),
+                        int(round(px + 0.35 * (cx - px))),
+                        int(round(py + 0.35 * (cy - py))),
+                        int(round(pr + 0.35 * (r - pr))),
                     )
             return self._ring[0], self._ring[1], self._ring[2], True
         if self._ring is not None:

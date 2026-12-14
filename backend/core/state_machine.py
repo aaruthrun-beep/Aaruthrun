@@ -14,7 +14,7 @@ from backend.core.config import ConfigManager, MachineConfig
 from backend.core.logger import ProductionLogger, SerialLogBuffer
 from backend.core.recipes import Recipe, RecipeManager
 from backend.core.sequence import SequenceExecutor, StepFailure
-from backend.drivers.base import ConnState, Controller
+from backend.drivers.base import REPLY_SILENCE_LIMIT_S, ConnState, Controller
 from backend.drivers.disabled import DisabledController
 from backend.drivers.grbl import GrblController
 from backend.drivers.io_mock import IOControllerBridge
@@ -215,6 +215,7 @@ class MachineEngine:
         self._motion_in_flight: bool = False
         self._position_confidence_lost: bool = True
         self._last_alarm_raise_ts: dict[str, float] = {}
+        self._disconnect_watchers: set[str] = set()
 
         # Cycle & batch progress
         self.current_step_id: int | None = None
@@ -358,7 +359,54 @@ class MachineEngine:
         await asyncio.gather(self.marlin.close(), self.grbl.close(), self.uno_q.close())
         self.logger.close()
 
+    # A dropped link first gets this long to reconnect on its own (the driver
+    # reconnect loop starts as soon as the drop is handled). Only a link that
+    # is still down afterwards raises the CONTROLLER_LOST alarm and halts, so
+    # a brief stall on a healthy cable no longer flags a disconnect.
+    _DISCONNECT_GRACE_S = 6.0
+
     async def _on_controller_disconnect(self, controller_name: str) -> None:
+        if controller_name in self._disconnect_watchers:
+            return  # a confirmation is already pending for this link
+        self._disconnect_watchers.add(controller_name)
+        ctrl = self.marlin if controller_name == "marlin" else self.grbl
+        try:
+            asyncio.create_task(
+                self._confirm_disconnect_later(controller_name, ctrl),
+                name=f"disconnect-confirm-{controller_name}",
+            )
+        except RuntimeError:
+            self._disconnect_watchers.discard(controller_name)
+            await self._raise_controller_lost(controller_name)
+
+    async def _confirm_disconnect_later(self, controller_name: str, ctrl: Any) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self._DISCONNECT_GRACE_S
+            while loop.time() < deadline:
+                if ctrl.status == ConnState.READY:
+                    self.logger.log_event(
+                        "WARN", "fault", "CONTROLLER_RECOVERED",
+                        f"{controller_name.upper()} link recovered during reconnect grace",
+                    )
+                    return
+                if getattr(ctrl, "_closing", False):
+                    return  # engine shutting down; nothing to alarm about
+                await asyncio.sleep(0.5)
+            # Still down at the deadline — but a link that is flapping at the
+            # bridge (READY between polls) is not lost either. Confirm with
+            # the reply-silence clock when the driver exposes one.
+            silence_fn = getattr(ctrl, "_silence_s", None)
+            recovered = ctrl.status == ConnState.READY or (
+                callable(silence_fn)
+                and silence_fn(getattr(ctrl, "_ready_since", 0.0)) < REPLY_SILENCE_LIMIT_S
+            )
+            if not recovered and not getattr(ctrl, "_closing", False):
+                await self._raise_controller_lost(controller_name)
+        finally:
+            self._disconnect_watchers.discard(controller_name)
+
+    async def _raise_controller_lost(self, controller_name: str) -> None:
         msg = f"{controller_name.upper()} serial link lost"
         code = f"CONTROLLER_LOST_{controller_name.upper()}"
         self.mark_position_unverified(msg)
@@ -784,10 +832,17 @@ class MachineEngine:
         self._sample_frame = None if frame is None else frame.copy()
         self._sample_seq += 1
 
-    def get_active_vision_frame(self) -> tuple[Any | None, int]:
+    def active_vision_seq(self) -> int:
+        """Cheap change marker for the live view (no frame copy)."""
         if self._sample_frame is not None:
-            return self._sample_frame.copy(), -1 - self._sample_seq
-        return self.vision_src.get_latest_frame(), self.vision_src.frame_count
+            return -1 - self._sample_seq
+        return self.vision_src.frame_count
+
+    def get_active_vision_frame(self) -> tuple[Any | None, int]:
+        seq = self.active_vision_seq()
+        if self._sample_frame is not None:
+            return self._sample_frame.copy(), seq
+        return self.vision_src.get_latest_frame(), seq
 
     async def run_vision_inspection(self, *, from_cycle: bool = False) -> dict[str, Any]:
         if self._sample_frame is not None:

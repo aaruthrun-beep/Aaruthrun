@@ -24,6 +24,7 @@ from typing import Any
 from backend.core.config import SerialControllerConfig
 from backend.core.logger import SerialLogBuffer
 from backend.drivers.base import (
+    REPLY_SILENCE_LIMIT_S,
     ConnState,
     ControllerError,
     Response,
@@ -126,15 +127,15 @@ class MarlinController(SerialController):
         """Drop and reconnect when the board behind the USB adapter stops answering.
 
         The adapter stays open after the board is gone: writes are accepted and
-        no reply ever comes back. So ask for a temperature report and check that
-        the reply counter moved. A drop schedules the reconnect loop in the base
-        class, which keeps trying until the board answers again.
+        no reply ever comes back. So watch the silence itself: the link is
+        dropped only after REPLY_SILENCE_LIMIT_S (5 s) with no reply byte at
+        all, probing once more before giving up. The old single probe window
+        dropped healthy links whenever the board was busy or the event loop
+        stalled for a few seconds. A drop schedules the reconnect loop in the
+        base class, which keeps trying until the board answers again.
         """
         while not self._closing:
-            # A port that opens and never answers (no board behind the adapter)
-            # is retried slowly, so an empty socket does not flood the log.
-            short_link = time.time() - self._ready_since < 10.0
-            await asyncio.sleep(10.0 if short_link else 3.0)
+            await asyncio.sleep(1.0)
             if self.status != ConnState.READY:
                 continue
             if self._reader is not None and self._reader.at_eof():
@@ -142,12 +143,18 @@ class MarlinController(SerialController):
                 continue
             if not self._cmd_queue.empty():
                 continue  # a real command is in flight, never cut it short
+            if self._silence_s(self._ready_since) < REPLY_SILENCE_LIMIT_S:
+                continue
             before = self.last_rx_ts
             with suppress(Exception):
                 await asyncio.wait_for(self.send("M105", timeout=2.0, quiet=True), timeout=3.0)
-            await asyncio.sleep(2.0)
-            if self.status == ConnState.READY and self.last_rx_ts == before:
-                await self._handle_transport_drop("Marlin stopped answering")
+            await asyncio.sleep(1.0)
+            if (
+                self.status == ConnState.READY
+                and self.last_rx_ts == before
+                and self._silence_s(self._ready_since) >= REPLY_SILENCE_LIMIT_S
+            ):
+                await self._handle_transport_drop("Marlin stopped answering (no reply for 5 s)")
 
     def _on_transport_dropped(self, reason: str) -> None:
         self._moving = False

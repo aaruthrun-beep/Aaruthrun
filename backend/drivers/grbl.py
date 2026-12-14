@@ -25,6 +25,7 @@ from typing import Any
 from backend.core.config import SerialControllerConfig
 from backend.core.logger import SerialLogBuffer
 from backend.drivers.base import (
+    REPLY_SILENCE_LIMIT_S,
     ConnState,
     ControllerError,
     PendingCmd,
@@ -170,6 +171,7 @@ class GrblController(SerialController):
         self._active_t0: float = 0.0
         self._reader_task: asyncio.Task[None] | None = None
         self._watchdog_task: asyncio.Task[None] | None = None
+        self._ready_since: float = 0.0
 
         self._grbl_state: str = "Unknown"
         self._positions = {"X": 0.0, "Y": 0.0, "Z": 0.0, "A": 0.0, "B": 0.0, "C": 0.0, "U": 0.0}
@@ -203,6 +205,7 @@ class GrblController(SerialController):
 
     async def _after_ready(self) -> None:
         self._grbl_state = "Idle"
+        self._ready_since = time.time()
         if self._reader_task is None or self._reader_task.done():
             self._reader_task = asyncio.create_task(self._reader_loop(), name=f"{self.name}-rx")
         if self._watchdog_task is None or self._watchdog_task.done():
@@ -213,22 +216,31 @@ class GrblController(SerialController):
         """Drop and reconnect when the board stops answering.
 
         A dead socket to the serial proxy does not always raise: writes are
-        accepted and nothing comes back. So ask for a status report and check
-        that the reply counter moved. A drop schedules the reconnect loop,
+        accepted and nothing comes back. So watch the silence itself: the
+        link is dropped only after REPLY_SILENCE_LIMIT_S (5 s) with no reply
+        byte at all, probing once more before giving up. The old single
+        2.5 s probe window dropped healthy links whenever the board or the
+        event loop was briefly busy. A drop schedules the reconnect loop,
         which keeps trying until the board answers again.
         """
         while not self._closing:
-            await asyncio.sleep(3.0)
+            await asyncio.sleep(1.0)
             if self.status != ConnState.READY:
                 continue
             if self._reader is not None and self._reader.at_eof():
                 await self._handle_transport_drop("EOF from GRBL link")
                 continue
+            if self._silence_s(self._ready_since) < REPLY_SILENCE_LIMIT_S:
+                continue
             before = self.last_rx_ts
             await self.send_realtime(b"?")
-            await asyncio.sleep(2.5)
-            if self.status == ConnState.READY and self.last_rx_ts == before:
-                await self._handle_transport_drop("GRBL stopped answering")
+            await asyncio.sleep(1.0)
+            if (
+                self.status == ConnState.READY
+                and self.last_rx_ts == before
+                and self._silence_s(self._ready_since) >= REPLY_SILENCE_LIMIT_S
+            ):
+                await self._handle_transport_drop("GRBL stopped answering (no reply for 5 s)")
 
     def _on_transport_dropped(self, reason: str) -> None:
         self._grbl_state = "Unknown"

@@ -7,6 +7,7 @@ import base64
 import csv
 import io
 import os
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -600,35 +601,50 @@ async def vision_latest_jpeg(
 @router.get("/vision/mjpeg")
 async def vision_mjpeg(
     request: Request,
-    annotated: bool = Query(True),
+    annotated: bool = Query(False),
     mask: bool = Query(False),
     engine: MachineEngine = Depends(get_engine),
 ) -> StreamingResponse:
     """Live view: push every new frame to the page as one open response.
 
-    A snapshot poll costs one full inspect + JPEG encode per request, so the
-    page could only show 1-2 frames per second. This stream sends a new frame
-    as soon as the camera has one, and the encoded JPEG is shared through the
-    same cache as /vision/latest.jpg so two viewers do not double the work.
+    Raw frames go out at camera speed. Running the whole inspection on every
+    frame costs ~40 ms on the UNO Q, which held the view at 8 fps and left the
+    stream seconds behind the machine. The live page needs the picture, not a
+    fresh verdict 20 times a second; /vision/trigger still inspects on demand.
+
+    `annotated=1` (Mask or calibration) still runs the pipeline, but only every
+    `_ANNOTATED_GAP_S`, so an overlay can never stall the stream. The encoded
+    JPEG is shared through the same cache as /vision/latest.jpg.
     """
     cache: dict[tuple[bool, bool], tuple[tuple[int, int], bytes]] = request.app.state.jpeg_cache
+    _ANNOTATED_GAP_S = 0.2
+    gap = _ANNOTATED_GAP_S if (annotated or mask) else 0.0
+    quality = 75 if (annotated or mask) else 80
 
     async def frame_gen():
         last_key: tuple[int, int] | None = None
+        last_emit = 0.0
         try:
             while True:
-                frame, seq = engine.get_active_vision_frame()
-                key = (seq, id(engine.cfg.vision))
-                if frame is not None and key != last_key:
-                    cached = cache.get((annotated, mask))
-                    if cached and cached[0] == key:
-                        jpeg = cached[1]
-                    else:
-                        jpeg = await _encode_frame_jpeg(engine, frame, annotated, mask, 75)
-                        cache[(annotated, mask)] = (key, jpeg)
-                    last_key = key
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-                await asyncio.sleep(0.08)
+                seq_now = engine.active_vision_seq()
+                cfg_id = id(engine.cfg.vision)
+                if (last_key is None or last_key != (seq_now, cfg_id)) and (
+                    time.monotonic() - last_emit >= gap
+                ):
+                    frame, seq = engine.get_active_vision_frame()
+                    if frame is not None:
+                        key = (seq, cfg_id)
+                        if key != last_key:
+                            cached = cache.get((annotated, mask))
+                            if cached and cached[0] == key:
+                                jpeg = cached[1]
+                            else:
+                                jpeg = await _encode_frame_jpeg(engine, frame, annotated, mask, quality)
+                                cache[(annotated, mask)] = (key, jpeg)
+                            last_key = key
+                            last_emit = time.monotonic()
+                            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+                await asyncio.sleep(0.01)
         except asyncio.CancelledError:
             raise
 

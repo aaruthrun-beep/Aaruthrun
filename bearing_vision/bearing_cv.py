@@ -18,6 +18,17 @@ HOUGH_PARAM1 = 100
 HOUGH_DILATE_KERNEL_SIZE = 5
 METALLIC_DILATE_KERNEL_SIZE = 3
 METALLIC_CLOSE_KERNEL_SIZE = 5
+DARK_OPEN_KERNEL_SIZE = 3
+DARK_BALL_MIN_AREA = 25
+# One steel ball is often split into two dark lobes by its bright specular
+# highlight. Lobes of the same ball sit ~12-18 deg apart, while neighbouring
+# balls are ~50 deg apart, so lobes closer than this are merged back into one
+# ball. Calibrated on the torch-lit phone feed: 20 deg / fill 0.25 counts 7/7
+# on every captured frame, where 24 deg let a groove-shadow lobe between two
+# balls chain them into one group.
+DARK_LOBE_MERGE_DEG = 20.0
+DARK_LOBE_MAX_ASPECT = 3.0
+DARK_LOBE_MIN_FILL = 0.25
 _ROI_PAD = 8
 
 _HOUGH_DILATE_KERNEL = cv2.getStructuringElement(
@@ -29,9 +40,13 @@ _METALLIC_DILATE_KERNEL = cv2.getStructuringElement(
 _METALLIC_CLOSE_KERNEL = cv2.getStructuringElement(
     cv2.MORPH_ELLIPSE, (METALLIC_CLOSE_KERNEL_SIZE, METALLIC_CLOSE_KERNEL_SIZE)
 )
+_DARK_OPEN_KERNEL = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE, (DARK_OPEN_KERNEL_SIZE, DARK_OPEN_KERNEL_SIZE)
+)
 
 BALL_MODE_HOUGH = 0
 BALL_MODE_METALLIC = 1
+BALL_MODE_DARK = 2
 
 # Defaults tuned for a black spacer crown and crown-occluded metallic steel balls,
 # while still supporting colored crowns (adjust H/S/V bounds) and full-circle Hough mode.
@@ -45,6 +60,7 @@ DEFAULT_CONFIG: dict[str, int] = {
     "ball_r_max": 26,
     "hough_p2": 22,
     "ball_v_min": 115,
+    "ball_v_max": 70,
     "ball_s_max": 140,
     "h_min": 0,
     "h_max": 179,
@@ -66,6 +82,7 @@ CALIBRATION_KEYS = (
     "ball_r_max",
     "hough_p2",
     "ball_v_min",
+    "ball_v_max",
     "ball_s_max",
     "h_min",
     "h_max",
@@ -170,7 +187,12 @@ def normalize_config(config: dict[str, Any]) -> dict[str, int]:
     v_min = int(np.clip(int(config["v_min"]), 0, 255))
     v_max = max(v_min, int(np.clip(int(config.get("v_max", 255)), 0, 255)))
 
-    ball_mode = BALL_MODE_METALLIC if int(config.get("ball_mode", BALL_MODE_HOUGH)) >= 1 else BALL_MODE_HOUGH
+    mode = int(config.get("ball_mode", BALL_MODE_HOUGH))
+    ball_mode = (
+        mode
+        if mode in (BALL_MODE_HOUGH, BALL_MODE_METALLIC, BALL_MODE_DARK)
+        else BALL_MODE_METALLIC
+    )
 
     return {
         "cx": int(config["cx"]),
@@ -182,6 +204,7 @@ def normalize_config(config: dict[str, Any]) -> dict[str, int]:
         "ball_r_max": ball_r_max,
         "hough_p2": max(1, int(config.get("hough_p2", 22))),
         "ball_v_min": int(np.clip(int(config.get("ball_v_min", 115)), 0, 255)),
+        "ball_v_max": int(np.clip(int(config.get("ball_v_max", 70)), 0, 255)),
         "ball_s_max": int(np.clip(int(config.get("ball_s_max", 140)), 0, 255)),
         "h_min": int(np.clip(int(config["h_min"]), 0, 179)),
         "h_max": int(np.clip(int(config["h_max"]), 0, 179)),
@@ -378,6 +401,142 @@ def detect_balls_metallic(
     return _filter_and_deduplicate_candidates(candidates, cx, cy, r_inner, r_outer)
 
 
+def compute_dark_ball_mask(
+    hsv: np.ndarray,
+    raceway_mask: np.ndarray,
+    ball_v_max: int,
+) -> np.ndarray:
+    """Compute binary mask of dark ball bodies inside the raceway annulus."""
+    _hue, _sat, value = cv2.split(hsv)
+    dark = np.zeros(value.shape, dtype=np.uint8)
+    dark[value <= ball_v_max] = 255
+    dark[raceway_mask == 0] = 0
+    return cv2.morphologyEx(dark, cv2.MORPH_OPEN, _DARK_OPEN_KERNEL)
+
+
+def detect_balls_dark(
+    hsv: np.ndarray,
+    raceway_mask: np.ndarray,
+    cx: int,
+    cy: int,
+    r_inner: int,
+    r_outer: int,
+    ball_r_min: int,
+    ball_r_max: int,
+    ball_v_max: int,
+    *,
+    dark_mask: np.ndarray | None = None,
+) -> list[tuple[int, int, int]]:
+    """Detect dark ball bodies as compact low-value blobs inside the raceway.
+
+    Under this lighting the steel balls read as near-black discs, so only a small
+    specular crescent of each ball is bright enough for the metallic mode and most
+    balls are missed. Thresholding on darkness instead finds the bodies.
+
+    A ball is not one blob: the light leaves a bright streak across it, so the
+    body appears as two dark lobes either side of that streak. Keeping each lobe
+    as a separate ball fails the count, and requiring one blob makes the groove
+    shadow swallow the ball. So the lobes are detected first and then grouped by
+    angle; every group within ``DARK_LOBE_MERGE_DEG`` is one ball.
+    """
+    mask = (
+        dark_mask
+        if dark_mask is not None
+        else compute_dark_ball_mask(hsv, raceway_mask, ball_v_max)
+    )
+
+    num_labels, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    # The 25 px minimum applies to a whole ball (all its lobes together), not
+    # to each lobe: a ball split by a wide highlight can leave two lobes of
+    # 23 px and 14 px, and dropping both lost the ball entirely. Lobes are
+    # therefore collected down to a small floor, grouped, and only groups
+    # whose total area reaches the minimum are kept -- a lone groove fleck
+    # still fails, but the two halves of a real ball pass together.
+    min_group_area = max(DARK_BALL_MIN_AREA, math.pi * (ball_r_min ** 2))
+    min_lobe_area = 8
+    # A lobe is only part of a ball, so allow up to three full discs; this keeps
+    # a solid ball when there is no highlight, but rejects the long groove arcs.
+    max_area = 3.0 * math.pi * (ball_r_max ** 2)
+
+    lobes: list[tuple[int, float, float, float]] = []
+    for idx in range(1, num_labels):
+        area = int(stats[idx, cv2.CC_STAT_AREA])
+        if not (min_lobe_area <= area <= max_area):
+            continue
+        bw = int(stats[idx, cv2.CC_STAT_WIDTH])
+        bh = int(stats[idx, cv2.CC_STAT_HEIGHT])
+        if bw > 0 and bh > 0:
+            aspect = max(bw, bh) / float(min(bw, bh))
+            fill = area / float(bw * bh)
+            # Groove shadows are thin, hollow slivers; a ball lobe is convex.
+            if aspect > DARK_LOBE_MAX_ASPECT or fill < DARK_LOBE_MIN_FILL:
+                continue
+        x = float(centroids[idx][0])
+        y = float(centroids[idx][1])
+        radial = math.hypot(x - cx, y - cy)
+        if not (r_inner - 2 <= radial <= r_outer + 3):
+            continue
+        angle = math.degrees(math.atan2(y - cy, x - cx)) % 360.0
+        lobes.append((area, x, y, angle))
+
+    # Group the lobes of one ball, then report one centre per group.
+    def _group(items: list[tuple[int, float, float, float]]) -> list[list[tuple[int, float, float, float]]]:
+        grouped: list[list[tuple[int, float, float, float]]] = []
+        for lobe in sorted(items, key=lambda item: item[3]):
+            if grouped and _angular_gap(lobe[3], grouped[-1][-1][3]) < DARK_LOBE_MERGE_DEG:
+                grouped[-1].append(lobe)
+            else:
+                grouped.append([lobe])
+        if len(grouped) > 1 and _angular_gap(grouped[-1][-1][3], grouped[0][0][3]) < DARK_LOBE_MERGE_DEG:
+            grouped[0] = grouped[-1] + grouped[0]
+            grouped.pop()
+        return grouped
+
+    # Core lobes (big enough to be a ball on their own) form the groups.
+    # Small lobes may only join a core group, or pair up with another small
+    # lobe into a rescue group -- a ball split by a wide highlight whose two
+    # halves are each under the minimum. A lone small fleck is groove noise
+    # and is dropped; letting flecks group freely chained neighbouring balls
+    # together through a fleck midway between them.
+    core_groups = _group([lobe for lobe in lobes if lobe[0] >= min_group_area])
+    orphans: list[tuple[int, float, float, float]] = []
+    for lobe in lobes:
+        if lobe[0] >= min_group_area:
+            continue
+        best: list[tuple[int, float, float, float]] | None = None
+        best_gap = DARK_LOBE_MERGE_DEG
+        for group in core_groups:
+            gap = min(_angular_gap(lobe[3], member[3]) for member in group)
+            if gap < best_gap:
+                best, best_gap = group, gap
+        if best is not None:
+            best.append(lobe)
+        else:
+            orphans.append(lobe)
+    groups = list(core_groups)
+    for group in _group(orphans):
+        if len(group) >= 2 and sum(member[0] for member in group) >= min_group_area:
+            groups.append(group)
+
+    balls: list[tuple[int, int, int]] = []
+    for group in groups:
+        total = float(sum(lobe[0] for lobe in group))
+        if total < min_group_area:
+            continue
+        bx = sum(lobe[1] * lobe[0] for lobe in group) / total
+        by = sum(lobe[2] * lobe[0] for lobe in group) / total
+        radius = int(round(math.sqrt(total / math.pi)))
+        balls.append((int(round(bx)), int(round(by)), max(4, min(ball_r_max, radius))))
+    return balls
+
+
+def _angular_gap(a: float, b: float) -> float:
+    """Smallest angle between two bearings, in degrees."""
+    diff = abs(a - b) % 360.0
+    return min(diff, 360.0 - diff)
+
+
+
 def auto_center_roi(frame: np.ndarray, config: dict[str, Any]) -> tuple[int, int, int | None]:
     """Detect outer bearing ring center in frame; falls back to existing (cx, cy, None)."""
     cfg = normalize_config(config)
@@ -496,6 +655,22 @@ def analyze_bearing(
             cfg["ball_v_min"],
             cfg["ball_s_max"],
             metal_mask=roi_metal,
+        )
+    elif cfg["ball_mode"] == BALL_MODE_DARK:
+        roi_dark = compute_dark_ball_mask(hsv, raceway_mask, cfg["ball_v_max"])
+        if ball_mask is not None:
+            ball_mask[y0:y1, x0:x1] = roi_dark
+        local_balls = detect_balls_dark(
+            hsv,
+            raceway_mask,
+            lcx,
+            lcy,
+            cfg["r_inner"],
+            cfg["r_outer"],
+            cfg["ball_r_min"],
+            cfg["ball_r_max"],
+            cfg["ball_v_max"],
+            dark_mask=roi_dark,
         )
     else:
         local_balls = detect_balls_hough(

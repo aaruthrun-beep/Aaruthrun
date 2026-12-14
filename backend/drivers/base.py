@@ -161,6 +161,12 @@ class PendingCmd:
 
 StreamFactory = Callable[[str, int], Any]
 
+# A controller is declared lost only after this many seconds without a single
+# reply byte. While silent the watchdog keeps probing; the drop that follows
+# schedules the reconnect loop, and the state machine raises its alarm only
+# if the link is still down after a further grace period.
+REPLY_SILENCE_LIMIT_S = 5.0
+
 
 class SerialController(Controller):
     """Shared asyncio serial transport, command queue, reconnect loop, and log buffer."""
@@ -192,6 +198,15 @@ class SerialController(Controller):
     def _log(self, direction: str, line: str) -> None:
         if self.log_buffer:
             self.log_buffer.record(direction, line)
+
+    def _silence_s(self, since: float = 0.0) -> float:
+        """Seconds since the last byte arrived (or `since`, if that is later).
+
+        Watchdogs drop the link only after this reaches REPLY_SILENCE_LIMIT_S:
+        a busy board or a stalled event loop can miss one probe window without
+        being dead, and dropping it then flapped healthy links into alarms.
+        """
+        return time.time() - max(self.last_rx_ts, since)
 
     def get_serial_log(self, limit: int = 150) -> list[dict[str, Any]]:
         return self.log_buffer.recent(limit) if self.log_buffer else []
