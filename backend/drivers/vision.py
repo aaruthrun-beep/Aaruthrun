@@ -1,7 +1,10 @@
-"""Real ESP32-CAM MJPEG background reader (never blocks asyncio event loop)."""
+"""Real camera background reader (never blocks asyncio event loop)."""
 
 from __future__ import annotations
 
+import glob as _glob
+import shutil
+import subprocess
 import threading
 import time
 from typing import Any
@@ -13,8 +16,82 @@ from backend.core.config import VisionConfig
 from backend.drivers.base import ConnState
 
 
+def _tcp_port_from_url(url: str) -> int | None:
+    try:
+        if url.startswith("tcp://"):
+            return int(url.rsplit(":", 1)[-1].split("/")[0])
+    except Exception:
+        return None
+    return None
+
+
+def _find_adb() -> str | None:
+    found = shutil.which("adb")
+    if found:
+        return found
+    for pattern in (
+        "/home/arduino/.arduino15/internal/arduino_adb_*/adb",
+        "/usr/lib/android-sdk/platform-tools/adb",
+        "/opt/android-sdk/platform-tools/adb",
+    ):
+        hits = sorted(_glob.glob(pattern))
+        for hit in hits:
+            try:
+                open(hit, "rb").close()
+                return hit
+            except Exception:
+                continue
+    return None
+
+
+def ensure_usb_avc_forward(url: str) -> None:
+    """Best effort: set up adb forward for a local tcp:// phone AVC URL.
+
+    The phone sends H.264 on its own port 8899. adb forward exposes that
+    port on this host. The desktop reliable viewer does the same job on PC.
+    This helper is a no-op for http MJPEG URLs and when adb is missing.
+    """
+    port = _tcp_port_from_url(url)
+    if port is None:
+        return
+    adb = _find_adb()
+    if not adb:
+        return
+    try:
+        subprocess.run(
+            [adb, "forward", f"tcp:{port}", f"tcp:{port}"],
+            capture_output=True,
+            timeout=8,
+            check=False,
+        )
+    except Exception:
+        return
+
+
+def _open_capture(url: str) -> cv2.VideoCapture:
+    """Open a camera/video URL with OpenCV defaults that fit live streams."""
+    cap = cv2.VideoCapture(url)
+    # Keep the latest frame and do not wait long when the stream is gone.
+    try:
+        if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+    try:
+        if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+    except Exception:
+        pass
+    try:
+        if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
+            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+    except Exception:
+        pass
+    return cap
+
+
 class MjpegVisionSource:
-    """Dedicated background thread consuming ESP32-CAM HTTP MJPEG stream."""
+    """Dedicated background thread consuming a live camera stream."""
 
     def __init__(self, cfg: VisionConfig) -> None:
         self.cfg = cfg
@@ -35,7 +112,7 @@ class MjpegVisionSource:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
-        self._thread = threading.Thread(target=self._capture_loop, name="esp32-mjpeg", daemon=True)
+        self._thread = threading.Thread(target=self._capture_loop, name="vision-capture", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -47,7 +124,7 @@ class MjpegVisionSource:
     def _capture_loop(self) -> None:
         backoff = 1.0
         while not self._stop_event.is_set():
-            url = self.cfg.stream_url
+            url = (self.cfg.stream_url or "").strip()
             if not url or "TBD_" in url:
                 self.status = ConnState.ERROR
                 self.last_error = f"Camera stream URL is still a placeholder: {url}"
@@ -55,10 +132,11 @@ class MjpegVisionSource:
                 continue
 
             self.status = ConnState.CONNECTING
-            cap = cv2.VideoCapture(url)
+            ensure_usb_avc_forward(url)
+            cap = _open_capture(url)
             if not cap.isOpened():
                 self.status = ConnState.DISCONNECTED
-                self.last_error = f"Unable to open ESP32-CAM stream at {url}"
+                self.last_error = f"Unable to open camera stream at {url}"
                 cap.release()
                 time.sleep(backoff)
                 backoff = min(10.0, backoff * 2.0)
@@ -72,7 +150,7 @@ class MjpegVisionSource:
                     ok, frame = cap.read()
                     if not ok or frame is None:
                         self.status = ConnState.DISCONNECTED
-                        self.last_error = "ESP32-CAM stream read interrupted"
+                        self.last_error = "Camera stream read interrupted"
                         break
                     with self._lock:
                         self._latest_frame = frame

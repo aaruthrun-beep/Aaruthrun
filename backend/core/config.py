@@ -140,6 +140,7 @@ class VisionThresholdsConfig(BaseModel):
     ball_r_max: int = 26
     hough_p2: int = 22
     ball_v_min: int = 115
+    ball_v_max: int = 70
     ball_s_max: int = 140
     h_min: int = 0
     h_max: int = 179
@@ -156,8 +157,8 @@ class VisionThresholdsConfig(BaseModel):
 
 
 class VisionConfig(BaseModel):
-    camera_model: str = "TBD_ESP32_CAM_MODEL"
-    stream_url: str = "http://TBD_ESP32_CAM_IP:81/stream"
+    camera_model: str = "USB AVC Streamer on phone (H.264 over USB)"
+    stream_url: str = "tcp://127.0.0.1:8899"
     led_output: str = "inspection_led"
     led_settle_ms: int = 150
     capture_timeout_s: float = 3.0

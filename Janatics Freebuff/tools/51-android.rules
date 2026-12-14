@@ -1,0 +1,4 @@
+# USB permissions for Android phones used with the Janatics HMI.
+# Without this, adb on the UNO Q sees the phone as "no permissions".
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666", GROUP="plugdev", TAG+="uaccess"

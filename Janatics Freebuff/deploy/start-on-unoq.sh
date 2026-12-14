@@ -84,6 +84,18 @@ fi
 
 sleep 1
 
+# --- phone AVC link (USB cable -> 127.0.0.1:8899 for the vision driver) ---
+# The phone sends H.264 on its own port 8899. adb makes the bridge to the
+# board. This loop rebuilds the bridge after a replug, a phone sleep or an app
+# restart, and says why when it cannot (unauthorized / no USB permission).
+if pgrep -f "tools/phone_avc_link.sh" >/dev/null 2>&1; then
+  echo "phone avc link already running"
+else
+  nohup sh "$ROOT/tools/phone_avc_link.sh" >>"$LOG/phone_avc_link.log" 2>&1 &
+  echo $! >"$LOG/phone_avc_link.pid"
+  echo "phone avc link started pid=$!"
+fi
+
 # --- HMI backend (serves the built React HMI + WebSocket) -----------------
 # A second backend that lost the race for :8000 keeps its own GRBL connection
 # and steals serial lines from the one the browser talks to, so kill it first.

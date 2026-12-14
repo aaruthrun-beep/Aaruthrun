@@ -167,7 +167,7 @@ axes:
     sim_speed_scale: 1.0
   rail_2_x:
     # GRBL Y -> slider 50
-    label: Second Rail Indexer
+    label: Linear Slide 2
     subsystem: transfer
     controller: grbl
     physical_axis: Y
@@ -398,33 +398,34 @@ inputs:
     clear_label: CLOSED (OK)
     abnormal_when: true
 vision:
-  camera_model: ESP32-CAM (MJPEG over Wi-Fi, inspected on the UNO Q)
-  stream_url: http://10.123.4.97:81/stream
+  camera_model: USB AVC Streamer on phone (H.264 over USB, forwarded to UNO Q 8899)
+  stream_url: tcp://127.0.0.1:8899
   led_output: inspection_led
   led_settle_ms: 150
   capture_timeout_s: 3.0
   sim_pass_probability: 0.8
   sim_sample_dir: ''
   roi:
-    cx: 320
-    cy: 240
-    r_inner: 84
-    r_outer: 119
+    cx: 613
+    cy: 359
+    r_inner: 70
+    r_outer: 95
   thresholds:
     expected_ball_count: 7
-    ball_mode: 1
+    ball_mode: 2
     ball_r_min: 2
     ball_r_max: 10
     hough_p2: 22
     ball_v_min: 185
+    ball_v_max: 70
     ball_s_max: 100
-    h_min: 0
-    h_max: 179
-    s_min: 0
-    s_max: 120
-    v_min: 0
-    v_max: 75
-    min_crown_area: 3500
+    h_min: 168
+    h_max: 12
+    s_min: 70
+    s_max: 255
+    v_min: 35
+    v_max: 170
+    min_crown_area: 1500
     min_presence_edges: 150
     min_angular_uniformity: 0.72
     consensus_frames: 3
