@@ -274,6 +274,36 @@ def test_config_save_applies_steps_per_mm_to_firmware(tmp_path: Path) -> None:
         assert "$120=9" in applied
 
 
+def test_relay_and_pwm_program_steps(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    steps = [
+        {
+            "id": 1, "name": "Relay 1 on", "subsystem": "ball_feed", "action": "relay",
+            "params": {"output": "relay_1", "state": True},
+            "wait": "delay", "timeout": 3.0, "on_timeout": "halt",
+        },
+        {
+            "id": 2, "name": "LED half", "subsystem": "vision", "action": "pwm",
+            "params": {"output": "inspection_led", "level": 50},
+            "wait": "delay", "timeout": 3.0, "on_timeout": "halt",
+        },
+    ]
+    with TestClient(app) as client:
+        r = client.post("/recipes", json={
+            "name": "io_steps", "description": "io test", "cycle_count": 1,
+            "batch_pause_s": 1, "ball_count": 7, "steps": steps,
+        })
+        assert r.status_code == 200, r.text
+
+        bad = [dict(steps[1], params={"output": "relay_1", "level": 50})]
+        r2 = client.post("/recipes", json={
+            "name": "io_bad", "description": "bad", "cycle_count": 1,
+            "batch_pause_s": 1, "ball_count": 7, "steps": bad,
+        })
+        assert r2.status_code == 422, r2.text
+
+
 def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)

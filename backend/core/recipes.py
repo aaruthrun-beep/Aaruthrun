@@ -34,6 +34,8 @@ class RecipeStep(BaseModel):
         "move",
         "home",
         "valve",
+        "relay",
+        "pwm",
         "servo",
         "delay",
         "wait_input",
@@ -124,10 +126,29 @@ def validate_recipe_against_machine(recipe: Recipe, cfg: MachineConfig) -> list[
                     if ax_name not in cfg.axes:
                         errors.append(f"Step {step.id}: unknown axis '{ax_name}' in home")
 
-        elif step.action == "valve":
+        elif step.action in ("valve", "relay", "pwm"):
             out_name = p.get("output")
             if out_name not in cfg.outputs:
                 errors.append(f"Step {step.id}: unknown output '{out_name}'")
+            else:
+                kind = cfg.outputs[out_name].kind
+                if step.action == "relay" and kind != "relay":
+                    errors.append(f"Step {step.id}: relay action needs a relay output, '{out_name}' is {kind}")
+                if step.action == "pwm" and kind not in ("pwm", "mosfet"):
+                    errors.append(f"Step {step.id}: pwm action needs a pwm/mosfet output, '{out_name}' is {kind}")
+                if step.action == "valve" and kind == "servo":
+                    errors.append(f"Step {step.id}: use the servo action for servo output '{out_name}'")
+                level = p.get("level")
+                if level is not None:
+                    try:
+                        lv = float(level)
+                    except (TypeError, ValueError):
+                        errors.append(f"Step {step.id}: pwm level {level!r} is not a number")
+                    else:
+                        if not (0.0 <= lv <= 100.0):
+                            errors.append(f"Step {step.id}: pwm level {level} must be 0..100")
+                        elif kind not in ("pwm", "mosfet"):
+                            errors.append(f"Step {step.id}: level only applies to pwm/mosfet outputs, '{out_name}' is {kind}")
             confirm = p.get("confirm_input")
             if confirm and confirm not in cfg.inputs:
                 errors.append(f"Step {step.id}: unknown confirm_input '{confirm}'")

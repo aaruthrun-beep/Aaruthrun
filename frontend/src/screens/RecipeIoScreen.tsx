@@ -7,6 +7,8 @@ const ACTIONS = [
   "move",
   "home",
   "valve",
+  "relay",
+  "pwm",
   "servo",
   "delay",
   "wait_input",
@@ -86,13 +88,20 @@ function summarizeStepParams(step: RecipeStep, axesCfg?: Record<string, { label:
       });
       return `${parts.join(", ")} @ ${feedToDisplay(feedRaw, unit)} ${speedUnitLabel(unit)}`;
     }
-    case "valve": {
+    case "valve":
+    case "relay": {
       const out = String(p.output ?? "");
       const st = String(p.state ?? "true");
+      if (p.level !== undefined && p.level !== null) {
+        return `${out} PWM ${p.level}%`;
+      }
       if (st === "pulse") {
         return `${out} pulse (${Number(p.duration_s ?? 0.3)}s${p.confirm_input ? `, wait ${p.confirm_input}` : ""})`;
       }
       return `${out} = ${p.state ? "ON" : "OFF"}`;
+    }
+    case "pwm": {
+      return `${p.output ?? ""} PWM ${Number(p.level ?? 100)}%`;
     }
     case "servo":
       return `${p.output ?? "servo_ball_gate"} -> ${p.angle ?? 95}°${
@@ -123,6 +132,10 @@ function defaultParamsForAction(action: string, axesKeys: string[], outputKeys: 
       return { axis: axesKeys[0] ?? "transfer_x", to: 0, feed: 3000 };
     case "valve":
       return { output: outputKeys[0] ?? "valve_press", state: "pulse", duration_s: 0.3 };
+    case "relay":
+      return { output: "relay_1", state: true };
+    case "pwm":
+      return { output: "inspection_led", level: 100 };
     case "servo":
       return { output: "servo_ball_gate", angle: 95, return_angle: 15, dwell_s: 0.2 };
     case "wait_input":
@@ -863,46 +876,98 @@ export const RecipeIoScreen: React.FC = () => {
                               </>
                             )}
 
-                            {step.action === "valve" && (
+                            {(step.action === "valve" || step.action === "relay" || step.action === "pwm") && (
                               <>
                                 <select
                                   value={String(step.params.output ?? "")}
-                                  onChange={(e) =>
-                                    updateStep(idx, { params: { ...step.params, output: e.target.value } })
-                                  }
-                                  style={{ minHeight: "36px", fontSize: "14px" }}
-                                >
-                                  {outputEntries.map(([k, info]) => (
-                                    <option key={k} value={k}>
-                                      {info.label}
-                                    </option>
-                                  ))}
-                                </select>
-                                <select
-                                  value={String(step.params.state ?? "pulse")}
                                   onChange={(e) => {
-                                    const val = e.target.value === "true" ? true : e.target.value === "false" ? false : "pulse";
-                                    updateStep(idx, { params: { ...step.params, state: val } });
+                                    const next: Record<string, unknown> = { ...step.params, output: e.target.value };
+                                    const kind = outputEntries.find(([k]) => k === e.target.value)?.[1]?.kind;
+                                    if (kind !== "pwm" && kind !== "mosfet") delete next.level;
+                                    updateStep(idx, { params: next });
                                   }}
                                   style={{ minHeight: "36px", fontSize: "14px" }}
                                 >
-                                  <option value="true">On</option>
-                                  <option value="false">Off</option>
-                                  <option value="pulse">Pulse</option>
+                                  {outputEntries
+                                    .filter(([, o]) =>
+                                      step.action === "relay"
+                                        ? o.kind === "relay"
+                                        : step.action === "pwm"
+                                          ? o.kind === "pwm" || o.kind === "mosfet"
+                                          : o.kind !== "servo"
+                                    )
+                                    .map(([k, info]) => (
+                                      <option key={k} value={k}>
+                                        {info.label}
+                                      </option>
+                                    ))}
                                 </select>
-                                {step.params.state === "pulse" && (
-                                  <input
-                                    type="number"
-                                    step="0.05"
-                                    value={Number(step.params.duration_s ?? 0.3)}
-                                    onChange={(e) =>
-                                      updateStep(idx, {
-                                        params: { ...step.params, duration_s: Number(e.target.value) },
-                                      })
-                                    }
-                                    className="mono"
-                                    style={{ width: "70px", minHeight: "36px" }}
-                                  />
+                                {step.action === "pwm" ? (
+                                  <>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step="1"
+                                      value={Number(step.params.level ?? 100)}
+                                      onChange={(e) =>
+                                        updateStep(idx, { params: { ...step.params, level: Number(e.target.value) } })
+                                      }
+                                      className="mono"
+                                      style={{ width: "70px", minHeight: "36px" }}
+                                    />
+                                    <span style={{ fontSize: "13px", color: "var(--text-dim)" }}>%</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={String(step.params.state ?? "pulse")}
+                                      onChange={(e) => {
+                                        const val = e.target.value === "true" ? true : e.target.value === "false" ? false : "pulse";
+                                        updateStep(idx, { params: { ...step.params, state: val } });
+                                      }}
+                                      style={{ minHeight: "36px", fontSize: "14px" }}
+                                    >
+                                      <option value="true">On</option>
+                                      <option value="false">Off</option>
+                                      <option value="pulse">Pulse</option>
+                                    </select>
+                                    {step.params.state === "pulse" && (
+                                      <input
+                                        type="number"
+                                        step="0.05"
+                                        value={Number(step.params.duration_s ?? 0.3)}
+                                        onChange={(e) =>
+                                          updateStep(idx, {
+                                            params: { ...step.params, duration_s: Number(e.target.value) },
+                                          })
+                                        }
+                                        className="mono"
+                                        style={{ width: "70px", minHeight: "36px" }}
+                                      />
+                                    )}
+                                    {(() => {
+                                      const kind = outputEntries.find(([k]) => k === step.params.output)?.[1]?.kind;
+                                      return kind === "pwm" || kind === "mosfet" ? (
+                                        <>
+                                          <span style={{ fontSize: "13px", color: "var(--text-dim)" }}>level</span>
+                                          <input
+                                            type="number"
+                                            min={0}
+                                            max={100}
+                                            step="1"
+                                            value={Number(step.params.level ?? 100)}
+                                            onChange={(e) =>
+                                              updateStep(idx, { params: { ...step.params, level: Number(e.target.value) } })
+                                            }
+                                            className="mono"
+                                            style={{ width: "64px", minHeight: "36px" }}
+                                          />
+                                          <span style={{ fontSize: "13px", color: "var(--text-dim)" }}>%</span>
+                                        </>
+                                      ) : null;
+                                    })()}
+                                  </>
                                 )}
                               </>
                             )}

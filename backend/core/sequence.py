@@ -127,7 +127,7 @@ class SequenceExecutor:
             return "SENSOR_TIMEOUT"
         if step.action == "vision_inspect":
             return "VISION_TIMEOUT"
-        if step.action == "valve" and step.params.get("confirm_input"):
+        if step.action in ("valve", "relay") and step.params.get("confirm_input"):
             return "SENSOR_TIMEOUT"
         return "MOVE_TIMEOUT"
 
@@ -164,31 +164,50 @@ class SequenceExecutor:
                     return
                 await asyncio.sleep(0.04)
 
-        elif step.action == "valve":
+        elif step.action in ("valve", "relay"):
             out_name = str(p["output"])
             raw_state = p.get("state", True)
             confirm_in = p.get("confirm_input")
             confirm_timeout = float(p.get("confirm_timeout_s", step.timeout))
+            # Optional PWM level (0-100 %) for pwm/mosfet outputs: drives the
+            # channel proportionally instead of plain on/off.
+            level = p.get("level")
 
             if str(raw_state).lower() == "pulse":
                 dur = float(p.get("duration_s", 0.3))
-                await self.engine.io.set_output(out_name, True)
+                if level is not None:
+                    await self.engine.io.set_pwm_level(out_name, int(float(level)))
+                else:
+                    await self.engine.io.set_output(out_name, True)
                 try:
                     if confirm_in:
                         await self._wait_for_confirmation(str(confirm_in), confirm_timeout, out_name)
                     else:
                         await self._interruptible_sleep(dur)
                 finally:
-                    await self.engine.io.set_output(out_name, False)
+                    if level is not None:
+                        await self.engine.io.set_pwm_level(out_name, 0)
+                    else:
+                        await self.engine.io.set_output(out_name, False)
                     await self._interruptible_sleep(0.08)
             else:
                 target_state = bool(raw_state)
-                await self.engine.io.set_output(out_name, target_state)
+                if level is not None:
+                    await self.engine.io.set_pwm_level(out_name, int(float(level)))
+                else:
+                    await self.engine.io.set_output(out_name, target_state)
                 if confirm_in:
                     await self._wait_for_confirmation(str(confirm_in), confirm_timeout, out_name)
                 dwell = float(p.get("dwell_s", 0.1))
                 if dwell > 0:
                     await self._interruptible_sleep(dwell)
+
+        elif step.action == "pwm":
+            out_name = str(p["output"])
+            await self.engine.io.set_pwm_level(out_name, int(float(p.get("level", 100))))
+            dwell = float(p.get("dwell_s", 0.1))
+            if dwell > 0:
+                await self._interruptible_sleep(dwell)
 
         elif step.action == "servo":
             out_name = str(p.get("output", "servo_ball_gate"))
