@@ -881,15 +881,31 @@ class MachineEngine:
         self.axes_state[name]["homed"] = True
         return offset
 
+    async def _switch_state(self, key: str) -> bool:
+        """Freshest endstop state: M119 replies are demuxed one command behind,
+        so read twice and trust the second."""
+        state = False
+        for _ in range(2):
+            endstops = await self.marlin.read_endstops()
+            state = bool(endstops.get(key))
+        return state
+
+    async def _zero_at_current(self, name: str, key: str, note: str) -> bool:
+        payload = self.cfg.model_dump(mode="json")
+        await self._store_axis_zero(name, payload)
+        validated, _backup = self.config_mgr.update(payload)
+        self.cfg = validated
+        self.logger.log_event("INFO", "state_machine", "SOFT_HOME", f"{name}: {note}")
+        return True
+
     async def _soft_home_axis(self, name: str, *, step: float = 5.0) -> bool:
         """Home one Marlin axis against its endstop switch.
 
         The switch coordinate is logical 0 (that is what the last successful
         home stored), so the normal case is ONE continuous move to 0 followed
-        by a switch check -- no stepping. Only when that check fails (switch
-        moved, controller coordinate lost) does it fall back to a guarded
-        step search, trying home_dir first and then the other way, and
-        storing the trigger point as the new zero.
+        by a switch check. Only when that check fails does it fall back to a
+        guarded step search from home_dir (and the other way unless
+        home_search_one_way), storing the trigger point as the new zero.
         """
         ax_cfg = self.cfg.axes[name]
         key = f"{ax_cfg.physical_axis.lower()}_min"
@@ -903,30 +919,20 @@ class MachineEngine:
         feed = max(ax_cfg.speed_limits.min_feed, min(600.0, ax_cfg.speed_limits.max_feed))
         start = float(self.axes_state[name]["pos"])
 
-        if endstops.get(key):
+        if await self._switch_state(key):
             # On the switch: it defines zero, whatever the controller's
             # coordinate or the stored offset says (a board reset loses the
             # controller coordinate). Re-zero here.
-            payload = self.cfg.model_dump(mode="json")
-            await self._store_axis_zero(name, payload)
-            validated, _backup = self.config_mgr.update(payload)
-            self.cfg = validated
-            self.logger.log_event(
-                "INFO", "state_machine", "SOFT_HOME",
-                f"{name}: already on switch {key}; zero set here",
-            )
-            return True
+            return await self._zero_at_current(name, key, f"already on switch {key}; zero set here")
 
         # Continuous approach to the stored switch coordinate (logical 0).
         if abs(start) <= ax_cfg.max_travel:
             try:
                 await self.move_logical_axes({name: 0.0}, feed, wait=True)
-                if (await self.marlin.read_endstops()).get(key):
-                    self.logger.log_event(
-                        "INFO", "state_machine", "SOFT_HOME",
-                        f"{name}: continuous home to stored zero, switch {key} confirmed",
+                if await self._switch_state(key):
+                    return await self._zero_at_current(
+                        name, key, f"continuous home to stored zero, switch {key} confirmed"
                     )
-                    return True
             except Exception:
                 pass
 
@@ -942,19 +948,16 @@ class MachineEngine:
         for direction in directions:
             traveled = 0.0
             while traveled < ax_cfg.max_travel:
-                if (await self.marlin.read_endstops()).get(key):
-                    payload = self.cfg.model_dump(mode="json")
-                    await self._store_axis_zero(name, payload)
-                    validated, _backup = self.config_mgr.update(payload)
-                    self.cfg = validated
-                    self.logger.log_event(
-                        "INFO", "state_machine", "SOFT_HOME",
-                        f"{name}: switch {key} found after {traveled:.0f} {ax_cfg.units}; zero set there",
+                if await self._switch_state(key):
+                    return await self._zero_at_current(
+                        name, key, f"switch {key} found after {traveled:.0f} {ax_cfg.units}; zero set there"
                     )
-                    return True
-                current += direction * step
+                # Fine steps near the expected spot: a narrow switch zone can
+                # fall between two 5 mm samples.
+                step_now = 1.0 if traveled < 10.0 else step
+                current += direction * step_now
                 await self.move_logical_axes({name: current}, feed, wait=True)
-                traveled += step
+                traveled += step_now
             # Not this way: go back to the start before searching the other.
             if current != start:
                 await self.move_logical_axes({name: start}, feed, wait=True)
