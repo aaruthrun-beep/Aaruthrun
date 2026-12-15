@@ -466,6 +466,27 @@ def test_alarm_auto_clears_when_links_recover(tmp_path: Path) -> None:
         assert state == "HOMING_REQUIRED"
 
 
+def test_soft_home_uses_configured_endstop(tmp_path: Path) -> None:
+    """home_endstop selects which M119 key soft home watches (e.g. z_max)."""
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        engine = app.state.engine
+        cfg = client.get("/config").json()["config"]
+        cfg["axes"]["gripper_z"]["soft_home"] = True
+        cfg["axes"]["gripper_z"]["home_search_one_way"] = True
+        cfg["axes"]["gripper_z"]["home_endstop"] = "z_max"
+        assert client.put("/config", json=cfg).status_code == 200
+
+        async def fake_read_endstops():
+            return {"z_min": False, "z_max": True}
+
+        engine.marlin.read_endstops = fake_read_endstops  # type: ignore[method-assign]
+        r = client.post("/cmd/home", json={"axes": ["gripper_z"]})
+        assert r.status_code == 200, r.text
+        assert engine.axes_state["gripper_z"]["homed"] is True
+
+
 def test_reset_turns_all_relays_off(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)

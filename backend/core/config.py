@@ -97,6 +97,9 @@ class AxisConfig(BaseModel):
     # small steps, zero set where it triggers) instead of firmware G28/$H.
     # For cells whose switches sit opposite the firmware home direction.
     soft_home: bool = False
+    # Which endstop soft home looks for (a M119 key, e.g. "z_max"). Empty
+    # means the min switch of the physical axis ("z_min" for Z).
+    home_endstop: str | None = None
     # Soft home: search only in home_dir (True) or try the other way too
     # (False). One-way is right when the switch is known to sit on that side.
     home_search_one_way: bool = False

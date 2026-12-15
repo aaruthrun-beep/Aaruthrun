@@ -956,7 +956,7 @@ class MachineEngine:
         home_search_one_way), storing the trigger point as the new zero.
         """
         ax_cfg = self.cfg.axes[name]
-        key = f"{ax_cfg.physical_axis.lower()}_min"
+        key = (ax_cfg.home_endstop or f"{ax_cfg.physical_axis.lower()}_min").lower()
         try:
             endstops = await self.marlin.read_endstops()
         except Exception:
