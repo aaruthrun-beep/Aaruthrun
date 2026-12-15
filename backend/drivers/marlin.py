@@ -378,8 +378,15 @@ class MarlinController(SerialController):
             # physically succeeded (it raised MOVE_TIMEOUT before).
             with suppress(Exception):
                 await self.send("G90", timeout=5.0)
+            # Quiet read: a busy board may defer M114, and a leftover
+            # last_error would show a red banner after a successful home.
             with suppress(Exception):
-                await self.get_position()
+                resp = await self.send("M114", timeout=2.0, quiet=True)
+                for line in resp.lines:
+                    parsed = parse_m114(line)
+                    if parsed:
+                        self._positions.update(parsed)
+            self.last_error = None
         finally:
             self._moving = False
 
