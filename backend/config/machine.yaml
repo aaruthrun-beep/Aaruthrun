@@ -133,8 +133,7 @@ axes:
     accel: 100.0
     max_travel: 120.0
     min_travel: 0.0
-    home_dir: 1
-    soft_home: true       # home by searching the switch (+ direction first)
+    home_dir: -1
     home_feed: 1200.0
     speed_limits:
       min_feed: 50.0
