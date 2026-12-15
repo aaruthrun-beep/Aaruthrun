@@ -174,6 +174,7 @@ export interface MachineConfigData {
       min_travel: number;
       max_travel: number;
       home_dir: number;
+      invert?: boolean;
       home_feed: number;
       speed_limits: { min_feed: number; max_feed: number };
     }

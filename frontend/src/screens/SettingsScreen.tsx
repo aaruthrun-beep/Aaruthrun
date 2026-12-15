@@ -308,6 +308,7 @@ export const SettingsScreen: React.FC = () => {
                 <th>Max Travel</th>
                 <th>Max Speed</th>
                 <th>Acceleration</th>
+                <th>Direction</th>
               </tr>
             </thead>
             <tbody>
@@ -409,6 +410,14 @@ export const SettingsScreen: React.FC = () => {
                             {accelUnitLabel(ax.units)}
                           </span>
                         </div>
+                      </td>
+                      <td
+                        className="mono"
+                        title="Software reference: home direction and inversion from machine.yaml. The physical G28 direction is set in the controller firmware."
+                        style={{ color: "var(--text-1)", whiteSpace: "nowrap" }}
+                      >
+                        {ax.home_dir > 0 ? "Max (+)" : "Min (−)"}
+                        {ax.invert ? <span className="tag" style={{ marginLeft: "6px" }}>INV</span> : null}
                       </td>
                     </tr>
                   );
