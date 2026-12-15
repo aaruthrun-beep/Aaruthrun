@@ -72,6 +72,7 @@ class MarlinController(SerialController):
         self._moving = False
         self._held = False
         self._m112_triggered = False
+        self._halted = False
         self._watchdog_task: asyncio.Task[None] | None = None
         self._ready_since: float = 0.0
 
@@ -205,6 +206,8 @@ class MarlinController(SerialController):
     async def _execute_one(self, cmd: str, timeout: float, quiet: bool = False) -> Response:
         if self._writer is None or self._reader is None or self.status != ConnState.READY:
             raise ControllerError(f"{self.name} serial transport unavailable")
+        if self._halted and not cmd.upper().startswith("M999"):
+            raise ControllerError("Marlin is halted (kill); send M999 or reset the board")
 
         t0 = time.monotonic()
         wire = f"{cmd}\n".encode("ascii", errors="replace")
@@ -250,6 +253,11 @@ class MarlinController(SerialController):
             if line.lower().startswith("echo:busy"):
                 continue
 
+            # A boot banner means the board restarted (DTR reset / power), which
+            # also clears a previous kill state.
+            if line.lower() == "start":
+                self._halted = False
+
             if line.lower().startswith("error:") or line.startswith("!!"):
                 error_text = line
                 self.error_count += 1
@@ -258,6 +266,10 @@ class MarlinController(SerialController):
                 lines.append(line)
                 # Some Marlin builds follow Error: with `ok`, others halt; break after brief check
                 if "halted" in line.lower() or "kill" in line.lower():
+                    # Latched: a killed printer ignores everything until M999
+                    # or a board reset. Without this flag the poll loop kept
+                    # queuing commands into a dead board.
+                    self._halted = True
                     return Response(
                         ok=False,
                         lines=lines,
@@ -287,6 +299,8 @@ class MarlinController(SerialController):
                     continue
 
             if line == "ok" or line.startswith("ok "):
+                if cmd.upper().startswith("M999"):
+                    self._halted = False  # M999 restarts a killed printer
                 latency = (time.monotonic() - t0) * 1000.0
                 self.last_latency_ms = latency
                 return Response(
@@ -322,10 +336,13 @@ class MarlinController(SerialController):
                 step = min(0.05, interval - elapsed)
                 await asyncio.sleep(step)
                 elapsed += step
-            if self.status != ConnState.READY or self._held:
+            if self.status != ConnState.READY or self._held or self._halted:
                 continue
-            # Never queue M114 behind pending moves or block active queue
-            if not self._cmd_queue.empty():
+            # Never queue M114 behind pending moves or block active queue.
+            # While a home/move is in flight the board must be left alone: the
+            # queued polls filled Marlin's buffer during G28, drowning the
+            # homing switch handling.
+            if self._moving or not self._cmd_queue.empty():
                 continue
             with suppress(Exception):
                 await self.send("M114", timeout=2.0, quiet=True)
@@ -406,6 +423,8 @@ class MarlinController(SerialController):
             pass
 
     async def wait_idle(self, timeout: float = 30.0) -> None:
+        if self._halted:
+            raise ControllerError("Marlin is halted (kill); send M999 or reset the board")
         try:
             # M400 alone is not proof of idle on this firmware: it returns ok
             # immediately with E motion still buffered, and the M114 after it
