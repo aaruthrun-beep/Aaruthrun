@@ -134,8 +134,7 @@ axes:
     max_travel: 120.0
     min_travel: 0.0
     home_dir: -1
-    soft_home: true       # search the switch (one-way, - direction)
-    home_search_one_way: true
+    invert: true          # direction reversed in software
     home_feed: 1200.0
     speed_limits:
       min_feed: 50.0
