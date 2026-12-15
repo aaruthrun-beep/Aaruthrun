@@ -337,8 +337,14 @@ class MarlinController(SerialController):
             resp = await self.send(cmd, timeout=45.0)
             if not resp.ok:
                 raise ControllerError(resp.error or "Marlin G28 failed")
-            await self.send("G90", timeout=3.0)
-            await self.get_position()
+            # G90/M114 right after homing are best effort: the board is often
+            # still busy finalising the home move and defers them past their
+            # deadline. Timing out there must not fail a homing that
+            # physically succeeded (it raised MOVE_TIMEOUT before).
+            with suppress(Exception):
+                await self.send("G90", timeout=5.0)
+            with suppress(Exception):
+                await self.get_position()
         finally:
             self._moving = False
 

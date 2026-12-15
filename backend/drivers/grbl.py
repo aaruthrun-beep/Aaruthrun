@@ -426,7 +426,9 @@ class GrblController(SerialController):
         resp = await self.send("$H", timeout=45.0)
         if not resp.ok:
             raise ControllerError(resp.error or "GRBL $H homing failed")
-        await self.send("G90", timeout=3.0)
+        # Best effort: the board can be busy right after homing.
+        with suppress(Exception):
+            await self.send("G90", timeout=5.0)
         await self.send_realtime(b"?")
 
     async def move(self, axes: dict[str, float], feed: float) -> None:
