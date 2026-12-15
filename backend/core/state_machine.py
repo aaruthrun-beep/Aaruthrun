@@ -936,7 +936,10 @@ class MachineEngine:
         if getattr(ax_cfg, "invert", False):
             sign = -sign
         current = float(self.axes_state[name]["pos"])
-        for direction in (sign, -sign):
+        directions: tuple[float, ...] = (sign,)
+        if not getattr(ax_cfg, "home_search_one_way", False):
+            directions = (sign, -sign)
+        for direction in directions:
             traveled = 0.0
             while traveled < ax_cfg.max_travel:
                 if (await self.marlin.read_endstops()).get(key):

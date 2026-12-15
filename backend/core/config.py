@@ -97,6 +97,9 @@ class AxisConfig(BaseModel):
     # small steps, zero set where it triggers) instead of firmware G28/$H.
     # For cells whose switches sit opposite the firmware home direction.
     soft_home: bool = False
+    # Soft home: search only in home_dir (True) or try the other way too
+    # (False). One-way is right when the switch is known to sit on that side.
+    home_search_one_way: bool = False
     # Software direction invert. When true the value sent to the controller is
     # the negative of the logical position, and the reported position is flipped
     # back, so the motor turns the other way without a firmware change.
