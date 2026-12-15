@@ -390,7 +390,9 @@ def test_soft_home_searches_for_switch(tmp_path: Path) -> None:
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
     with TestClient(app) as client:
         engine = app.state.engine
-        assert engine.cfg.axes["gripper_y"].soft_home is True
+        cfg = client.get("/config").json()["config"]
+        cfg["axes"]["gripper_y"]["soft_home"] = True
+        assert client.put("/config", json=cfg).status_code == 200
         calls = {"n": 0}
 
         async def fake_read_endstops():

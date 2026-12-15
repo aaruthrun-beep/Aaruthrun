@@ -230,6 +230,10 @@ class GrblController(SerialController):
             if self._reader is not None and self._reader.at_eof():
                 await self._handle_transport_drop("EOF from GRBL link")
                 continue
+            # A queued command (e.g. $H homing, a long move) legitimately keeps
+            # the board busy without answering for a while: never drop it then.
+            if self._active_cmd is not None:
+                continue
             if self._silence_s(self._ready_since) < REPLY_SILENCE_LIMIT_S:
                 continue
             before = self.last_rx_ts

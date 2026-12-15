@@ -98,7 +98,7 @@ axes:
     home_feed: 2400.0
     speed_limits:
       min_feed: 100.0
-      max_feed: 3000.0
+      max_feed: 9000.0
     sim_speed_scale: 1.0
   gripper_y:
     label: Spacer Gripper Y
@@ -116,7 +116,7 @@ axes:
     home_endstop: null
     home_search_one_way: false
     invert: true
-    zero_offset: 170.0
+    zero_offset: 0.0
     home_feed: 2400.0
     speed_limits:
       min_feed: 100.0
@@ -160,7 +160,7 @@ axes:
     home_endstop: null
     home_search_one_way: false
     invert: true
-    zero_offset: -1220.0
+    zero_offset: 0.0
     home_feed: 1200.0
     speed_limits:
       min_feed: 100.0
@@ -186,7 +186,7 @@ axes:
     home_feed: 3000.0
     speed_limits:
       min_feed: 50.0
-      max_feed: 2000.0
+      max_feed: 6000.0
     sim_speed_scale: 1.0
 outputs:
   valve_inner_shift:

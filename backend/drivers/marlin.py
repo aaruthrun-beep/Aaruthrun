@@ -143,8 +143,8 @@ class MarlinController(SerialController):
             if self._reader is not None and self._reader.at_eof():
                 await self._handle_transport_drop("EOF from Marlin link")
                 continue
-            if not self._cmd_queue.empty():
-                continue  # a real command is in flight, never cut it short
+            if not self._cmd_queue.empty() or self._moving:
+                continue  # a real command / home move is in flight, never cut it short
             if self._silence_s(self._ready_since) < REPLY_SILENCE_LIMIT_S:
                 continue
             before = self.last_rx_ts

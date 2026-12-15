@@ -622,9 +622,9 @@ class MachineEngine:
             if name not in self.cfg.axes:
                 raise CommandRejectedError(f"Unknown axis '{name}'")
             ax_cfg = self.cfg.axes[name]
+            if getattr(ax_cfg, "soft_home", False):
+                continue  # handled by the guarded switch search below
             if ax_cfg.controller == "marlin":
-                if getattr(ax_cfg, "soft_home", False):
-                    continue  # handled by the guarded switch search below
                 # Marlin cannot home the extruder (E); the ring dispenser has no
                 # endstop, so leave it out of G28 instead of failing the homing.
                 if ax_cfg.physical_axis.upper() != "E":
@@ -664,7 +664,7 @@ class MachineEngine:
         soft_failed: list[str] = []
         soft_reasons: list[str] = []
         for name in target_names:
-            if self.cfg.axes[name].controller == "marlin" and getattr(self.cfg.axes[name], "soft_home", False):
+            if getattr(self.cfg.axes[name], "soft_home", False):
                 ok = False
                 try:
                     ok = await self._soft_home_axis(name)
@@ -955,14 +955,17 @@ class MachineEngine:
         self.axes_state[name]["homed"] = True
         return offset
 
-    async def _switch_state(self, key: str) -> bool:
-        """Freshest endstop state: M119 replies are demuxed one command behind,
-        so read twice and trust the second."""
-        state = False
-        for _ in range(2):
-            endstops = await self.marlin.read_endstops()
-            state = bool(endstops.get(key))
-        return state
+    async def _endstop_state(self, ax_cfg: Any, key: str) -> bool:
+        if ax_cfg.controller == "marlin":
+            state = False
+            for _ in range(2):
+                endstops = await self.marlin.read_endstops()
+                state = bool(endstops.get(key))
+            return state
+        letter = ax_cfg.physical_axis.upper()
+        await self.grbl.send_realtime(b"?")
+        await asyncio.sleep(0.35)
+        return bool(self.grbl.limit_state().get(letter))
 
     async def _zero_at_current(self, name: str, key: str, note: str) -> bool:
         payload = self.cfg.model_dump(mode="json")
@@ -973,37 +976,43 @@ class MachineEngine:
         return True
 
     async def _soft_home_axis(self, name: str, *, step: float = 5.0) -> bool:
-        """Home one Marlin axis against its endstop switch.
+        """Home one axis against its endstop switch (software homing).
 
-        The switch coordinate is logical 0 (that is what the last successful
-        home stored), so the normal case is ONE continuous move to 0 followed
-        by a switch check. Only when that check fails does it fall back to a
+        Works for Marlin (M119) and GRBL (Pn: in the status report). The
+        switch coordinate is logical 0 (that is what the last successful home
+        stored), so the normal case is ONE continuous move to 0 followed by a
+        switch check. Only when that check fails does it fall back to a
         guarded step search from home_dir (and the other way unless
         home_search_one_way), storing the trigger point as the new zero.
         """
         ax_cfg = self.cfg.axes[name]
         key = (ax_cfg.home_endstop or f"{ax_cfg.physical_axis.lower()}_min").lower()
-        # M119 replies are demuxed one command behind; a single read can come
-        # back empty even though the endstops are fine. Retry before deciding.
-        endstops: dict[str, bool] = {}
-        for _ in range(6):
-            try:
-                endstops = await self.marlin.read_endstops()
-            except Exception:
-                endstops = {}
-            if endstops:
-                break
-            await asyncio.sleep(0.25)
-        if key not in endstops:
-            raise CommandRejectedError(
-                f"{name}: endstop '{key}' is not reported by the controller "
-                f"(M119 keys: {', '.join(sorted(endstops)) or 'none'})"
-            )
 
-        feed = max(ax_cfg.speed_limits.min_feed, min(600.0, ax_cfg.speed_limits.max_feed))
+        if ax_cfg.controller == "marlin":
+            # M119 replies are demuxed one command behind; a single read can
+            # come back empty even though the endstops are fine. Retry before
+            # deciding the switch does not exist.
+            endstops: dict[str, bool] = {}
+            for _ in range(6):
+                try:
+                    endstops = await self.marlin.read_endstops()
+                except Exception:
+                    endstops = {}
+                if endstops:
+                    break
+                await asyncio.sleep(0.25)
+            if key not in endstops:
+                raise CommandRejectedError(
+                    f"{name}: endstop '{key}' is not reported by the controller "
+                    f"(M119 keys: {', '.join(sorted(endstops)) or 'none'})"
+                )
+        else:
+            step = max(step, 10.0)  # fewer, larger blind steps through the bridge
+
+        feed = max(ax_cfg.speed_limits.min_feed, min(900.0, ax_cfg.speed_limits.max_feed))
         start = float(self.axes_state[name]["pos"])
 
-        if await self._switch_state(key):
+        if await self._endstop_state(ax_cfg, key):
             # On the switch: it defines zero, whatever the controller's
             # coordinate or the stored offset says (a board reset loses the
             # controller coordinate). Re-zero here.
@@ -1013,7 +1022,7 @@ class MachineEngine:
         if abs(start) <= ax_cfg.max_travel:
             try:
                 await self.move_logical_axes({name: 0.0}, feed, wait=True)
-                if await self._switch_state(key):
+                if await self._endstop_state(ax_cfg, key):
                     return await self._zero_at_current(
                         name, key, f"continuous home to stored zero, switch {key} confirmed"
                     )
@@ -1032,13 +1041,13 @@ class MachineEngine:
         for direction in directions:
             traveled = 0.0
             while traveled < ax_cfg.max_travel:
-                if await self._switch_state(key):
+                if await self._endstop_state(ax_cfg, key):
                     return await self._zero_at_current(
                         name, key, f"switch {key} found after {traveled:.0f} {ax_cfg.units}; zero set there"
                     )
-                # Fine steps near the expected spot: a narrow switch zone can
-                # fall between two 5 mm samples.
-                step_now = 1.0 if traveled < 10.0 else step
+                # Fine steps near the expected spot (Marlin only: the GRBL
+                # bridge round-trip is slow).
+                step_now = 1.0 if (traveled < 10.0 and ax_cfg.controller == "marlin") else step
                 current += direction * step_now
                 await self.move_logical_axes({name: current}, feed, wait=True)
                 traveled += step_now
