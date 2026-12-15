@@ -1011,6 +1011,10 @@ class MachineEngine:
 
         feed = max(ax_cfg.speed_limits.min_feed, min(900.0, ax_cfg.speed_limits.max_feed))
         start = float(self.axes_state[name]["pos"])
+        # home_dir is the physical direction; invert flips the logical sign.
+        sign = (1.0 if int(getattr(ax_cfg, "home_dir", -1)) > 0 else -1.0)
+        if getattr(ax_cfg, "invert", False):
+            sign = -sign
 
         if await self._endstop_state(ax_cfg, key):
             # On the switch: it defines zero, whatever the controller's
@@ -1029,11 +1033,24 @@ class MachineEngine:
             except Exception:
                 pass
 
+        # Fine pass around the stored zero (both ways, 1 mm): the switch zone
+        # can be narrower than a coarse step, and overshooting it made the
+        # search run away from the switch for the whole travel.
+        current = float(self.axes_state[name]["pos"])
+        for direction in (sign, -sign):
+            probe = current
+            for _ in range(10):
+                if await self._endstop_state(ax_cfg, key):
+                    return await self._zero_at_current(
+                        name, key, f"switch {key} found in fine pass; zero set there"
+                    )
+                probe += direction * 1.0
+                await self.move_logical_axes({name: probe}, feed, wait=True)
+        if float(self.axes_state[name]["pos"]) != start:
+            await self.move_logical_axes({name: start}, feed, wait=True)
+
         # Fallback: guarded search. home_dir is the physical direction;
         # invert flips the logical sign.
-        sign = (1.0 if int(getattr(ax_cfg, "home_dir", -1)) > 0 else -1.0)
-        if getattr(ax_cfg, "invert", False):
-            sign = -sign
         current = float(self.axes_state[name]["pos"])
         directions: tuple[float, ...] = (sign,)
         if not getattr(ax_cfg, "home_search_one_way", False):
