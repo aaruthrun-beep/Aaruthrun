@@ -6,7 +6,7 @@ machine:
   mode: real
   active_recipe: default
   engineer_pin: '1234'
-  tablet_screen_size: "11 inch touchscreen tablet (browser HMI)"
+  tablet_screen_size: 11 inch touchscreen tablet (browser HMI)
   yield_warn_pct: 90.0
   yield_alarm_pct: 75.0
   cycle_defaults:
@@ -21,10 +21,6 @@ network:
   ssid: CMF
 controllers:
   marlin:
-    # Real wiring: logical 48 (revolute 48) = X, 46 = Y, 45 = Z (two motors,
-    # Z1 and Z2, kept in step by the Marlin board), ring dispenser = E.
-    # The board did not answer M115 at 250000/115200/500000 on this port, so
-    # check the Marlin power and the SERIAL_PORT baud before blaming the HMI.
     enabled: true
     serial_port: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_AL03EGWB-if00-port0
     baudrate: 250000
@@ -34,7 +30,8 @@ controllers:
     poll_moving_hz: 8.0
     poll_idle_hz: 1.5
     driver_slots: 5
-    board_model: "Marlin 2.1.3 (8 Dec 2026 build), Cartesian Assembly Machine, FTDI USB serial 250000 baud"
+    board_model: Marlin 2.1.3 (8 Dec 2026 build), Cartesian Assembly Machine, FTDI
+      USB serial 250000 baud
   grbl:
     enabled: true
     serial_port: socket://127.0.0.1:8891
@@ -48,8 +45,6 @@ controllers:
     board_model: Arduino Mega 2560 (mega6.ino) - 7-axis step engine over UNO Q USB
       serial
   uno_q:
-    # Relay module and MCU outputs.  The board's bridge (unoq_motion_bridge.py)
-    # speaks GRBL over TCP on 8890 and drives the unoq6 sketch.
     enabled: true
     serial_port: socket://127.0.0.1:8890
     baudrate: 115200
@@ -62,8 +57,6 @@ controllers:
     board_model: Arduino UNO Q (unoq6 sketch over the USB router bridge)
 axes:
   dispenser_arm:
-    # Ring dispenser: Marlin extruder (E). It has no CAD body, so the 3D twin
-    # does not draw it; the motor still takes real moves.
     label: Ring Dispenser Arm
     subsystem: dispenser
     controller: marlin
@@ -75,14 +68,17 @@ axes:
     max_travel: 360.0
     min_travel: 0.0
     home_dir: -1
-    invert: true          # direction reversed in software (operator request)
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: false
+    invert: true
+    zero_offset: 0.0
     home_feed: 1800.0
     speed_limits:
       min_feed: 100.0
       max_feed: 6000.0
     sim_speed_scale: 1.0
   transfer_x:
-    # GRBL X -> slider 44
     label: Linear Slide One
     subsystem: transfer
     controller: grbl
@@ -90,18 +86,21 @@ axes:
     hardware_tag: GRBL_X_SLIDER_44
     units: mm
     steps_per_mm: 5.0
-    accel: 8.0
+    accel: 4.0
     max_travel: 620.0
     min_travel: 0.0
     home_dir: -1
-    invert: true          # direction reversed in software
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: false
+    invert: true
+    zero_offset: 0.0
     home_feed: 2400.0
     speed_limits:
       min_feed: 100.0
-      max_feed: 9000.0
+      max_feed: 3000.0
     sim_speed_scale: 1.0
   gripper_y:
-    # Marlin Y -> slider 46
     label: Spacer Gripper Y
     subsystem: gripper
     controller: marlin
@@ -113,15 +112,17 @@ axes:
     max_travel: 250.0
     min_travel: 0.0
     home_dir: -1
-    invert: true          # direction reversed in software
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: false
+    invert: true
+    zero_offset: 170.0
     home_feed: 2400.0
     speed_limits:
       min_feed: 100.0
       max_feed: 8000.0
     sim_speed_scale: 1.0
   gripper_z:
-    # Marlin Z -> slider 45. Slider 45 carries two motors, Z1 and Z2, wired on
-    # the Marlin board so both turn together. One move command drives the pair.
     label: Spacer Gripper Z (Z1+Z2)
     subsystem: gripper
     controller: marlin
@@ -133,14 +134,17 @@ axes:
     max_travel: 120.0
     min_travel: 0.0
     home_dir: 1
-    invert: true          # direction reversed in software
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: true
+    invert: true
+    zero_offset: 0.0
     home_feed: 1200.0
     speed_limits:
       min_feed: 50.0
       max_feed: 4000.0
     sim_speed_scale: 1.0
   pick_place_arm:
-    # Marlin X -> revolute 48
     label: Pick and Place Arm
     subsystem: transfer
     controller: marlin
@@ -152,14 +156,17 @@ axes:
     max_travel: 180.0
     min_travel: 0.0
     home_dir: -1
-    invert: true          # direction reversed in software
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: false
+    invert: true
+    zero_offset: -1220.0
     home_feed: 1200.0
     speed_limits:
       min_feed: 100.0
       max_feed: 4000.0
     sim_speed_scale: 1.0
   rail_2_x:
-    # GRBL Y -> slider 50
     label: Linear Slide 2
     subsystem: transfer
     controller: grbl
@@ -167,14 +174,19 @@ axes:
     hardware_tag: GRBL_Y_SLIDER_50
     units: mm
     steps_per_mm: 5.0
-    accel: 6.0
+    accel: 3.0
     max_travel: 300.0
     min_travel: 0.0
     home_dir: -1
+    soft_home: false
+    home_endstop: null
+    home_search_one_way: false
+    invert: false
+    zero_offset: 0.0
     home_feed: 3000.0
     speed_limits:
       min_feed: 50.0
-      max_feed: 6000.0
+      max_feed: 2000.0
     sim_speed_scale: 1.0
 outputs:
   valve_inner_shift:
@@ -184,11 +196,12 @@ outputs:
     controller: grbl
     pin: 0
     pin_tag: MEGA_OUT_D22
-    cylinder_spec: "Pneumatic cylinder + solenoid valve, Mega M42 P0 (D22)"
+    cylinder_spec: Pneumatic cylinder + solenoid valve, Mega M42 P0 (D22)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.3
+    spring_return: false
   gripper_jaw:
     label: Spacer Gripper Actuator
     subsystem: gripper
@@ -196,26 +209,25 @@ outputs:
     controller: grbl
     pin: 1
     pin_tag: MEGA_OUT_D23
-    cylinder_spec: "Spacer gripper jaw actuator, Mega M42 P1 (D23)"
+    cylinder_spec: Spacer gripper jaw actuator, Mega M42 P1 (D23)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.25
+    spring_return: false
   valve_press:
-    # Slider 47: one solenoid valve. It is spring return, so a 0 drops it back
-    # and no second pin is used.
     label: Pneumatic Press Cylinder (Slider 47, spring return)
     subsystem: press
     kind: valve
-    spring_return: true
     controller: grbl
     pin: 2
     pin_tag: MEGA_OUT_D24
-    cylinder_spec: "Pneumatic press cylinder + solenoid valve, Mega M42 P2 (D24)"
+    cylinder_spec: Pneumatic press cylinder + solenoid valve, Mega M42 P2 (D24)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.45
+    spring_return: true
   valve_diverter:
     label: Accept/Reject Diverter Cylinder
     subsystem: diverter
@@ -223,11 +235,12 @@ outputs:
     controller: grbl
     pin: 3
     pin_tag: MEGA_OUT_D25
-    cylinder_spec: "Diverter cylinder + solenoid valve, Mega M42 P3 (D25)"
+    cylinder_spec: Diverter cylinder + solenoid valve, Mega M42 P3 (D25)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.3
+    spring_return: false
   valve_accept_push:
     label: Accept Cylinder (selected part)
     subsystem: diverter
@@ -235,11 +248,12 @@ outputs:
     controller: grbl
     pin: 4
     pin_tag: MEGA_OUT_D26
-    cylinder_spec: "Accept push cylinder + solenoid valve, Mega M42 P4 (D26)"
+    cylinder_spec: Accept push cylinder + solenoid valve, Mega M42 P4 (D26)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.3
+    spring_return: false
   valve_reject_push:
     label: Reject Cylinder (rejected part)
     subsystem: diverter
@@ -247,11 +261,12 @@ outputs:
     controller: grbl
     pin: 5
     pin_tag: MEGA_OUT_D27
-    cylinder_spec: "Reject push cylinder + solenoid valve, Mega M42 P5 (D27)"
+    cylinder_spec: Reject push cylinder + solenoid valve, Mega M42 P5 (D27)
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.3
+    spring_return: false
   inspection_led:
     label: Glass-Bed Top Inspection LED
     subsystem: vision
@@ -259,11 +274,13 @@ outputs:
     controller: grbl
     pin: 6
     pin_tag: MEGA_OUT_D28
-    cylinder_spec: "Glass-bed inspection LED bar, Mega M42 P6 (D28); phone torch also fitted"
+    cylinder_spec: Glass-bed inspection LED bar, Mega M42 P6 (D28); phone torch also
+      fitted
     active_high: true
     closed_angle: 0
     open_angle: 90
     travel_time_s: 0.05
+    spring_return: false
   servo_ball_gate:
     label: 7-Ball Release Servo Gate
     subsystem: ball_feed
@@ -271,17 +288,12 @@ outputs:
     controller: grbl
     pin: 0
     pin_tag: MEGA_SERVO_D44
-    cylinder_spec: "Ball gate servo, Mega M280 P0 (D44)"
+    cylinder_spec: Ball gate servo, Mega M280 P0 (D44)
     active_high: true
     closed_angle: 15
     open_angle: 95
     travel_time_s: 0.25
-  # --- UNO Q relay module: 8 channels on D2..D9, driven over the bridge ----
-  # M42 P10..P17 selects relay channel 0..7.  The module inputs are ACTIVE LOW:
-  # the sketch pulls a pin LOW to close the relay and holds it HIGH to release
-  # it, so active_high stays true here (logical ON = relay ON).
-  # These pins are on the UNO Q, not the Mega: controller uno_q points at
-  # socket://127.0.0.1:8890, the bridge that drives the MCU.
+    spring_return: false
   relay_1:
     label: Relay 1
     subsystem: aux
@@ -289,11 +301,12 @@ outputs:
     controller: uno_q
     pin: 10
     pin_tag: UNOQ_RELAY_1_D2
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 1"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 1
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_2:
     label: Relay 2
     subsystem: aux
@@ -301,11 +314,12 @@ outputs:
     controller: uno_q
     pin: 11
     pin_tag: UNOQ_RELAY_2_D3
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 2"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 2
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_3:
     label: Relay 3
     subsystem: aux
@@ -313,11 +327,12 @@ outputs:
     controller: uno_q
     pin: 12
     pin_tag: UNOQ_RELAY_3_D4
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 3"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 3
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_4:
     label: Relay 4
     subsystem: aux
@@ -325,11 +340,12 @@ outputs:
     controller: uno_q
     pin: 13
     pin_tag: UNOQ_RELAY_4_D5
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 4"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 4
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_5:
     label: Relay 5
     subsystem: aux
@@ -337,11 +353,12 @@ outputs:
     controller: uno_q
     pin: 14
     pin_tag: UNOQ_RELAY_5_D6
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 5"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 5
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_6:
     label: Relay 6
     subsystem: aux
@@ -349,11 +366,12 @@ outputs:
     controller: uno_q
     pin: 15
     pin_tag: UNOQ_RELAY_6_D7
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 6"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 6
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_7:
     label: Relay 7
     subsystem: aux
@@ -361,11 +379,12 @@ outputs:
     controller: uno_q
     pin: 16
     pin_tag: UNOQ_RELAY_7_D8
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 7"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 7
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
+    spring_return: false
   relay_8:
     label: Relay 8
     subsystem: aux
@@ -373,19 +392,18 @@ outputs:
     controller: uno_q
     pin: 17
     pin_tag: UNOQ_RELAY_8_D9
-    cylinder_spec: "UNO Q relay module 8ch active-low (D2-D9), channel 8"
+    cylinder_spec: UNO Q relay module 8ch active-low (D2-D9), channel 8
     active_high: true
     closed_angle: 0
     open_angle: 100
     travel_time_s: 0.0
-  # PWM is off: the three hardware PWM pins D3 D5 D6 belong to the relay
-  # module now (relay_2, relay_4 and relay_5).
+    spring_return: false
 inputs:
   estop:
     label: Hardware E-Stop Loop
     kind: safety
     controller: marlin
-    pin_tag: "E-stop loop sense input via Marlin (NC closed loop)"
+    pin_tag: E-stop loop sense input via Marlin (NC closed loop)
     normally_closed: true
     endstop_key: null
     active_label: OPEN (TRIPPED)
@@ -394,6 +412,7 @@ inputs:
 vision:
   camera_model: USB AVC Streamer on phone (H.264 over USB, forwarded to UNO Q 8899)
   stream_url: tcp://127.0.0.1:8899
+  aspect_y_scale: 1.0
   led_output: inspection_led
   led_settle_ms: 150
   capture_timeout_s: 3.0
@@ -428,7 +447,7 @@ vision:
     max_luma: 235.0
 twin:
   glb_url: /model/machine.glb
-  glb_file_status: "URDF twin in use (/model/janatics/janatics.urdf); GLB export optional"
+  glb_file_status: URDF twin in use (/model/janatics/janatics.urdf); GLB export optional
   default_renderer: 3d
   nodes:
     dispenser_arm:
@@ -441,7 +460,7 @@ twin:
       scale: 0.0174532925
       offset: 0.0
     transfer_x:
-      glb_node: "Slider 44"
+      glb_node: Slider 44
       motion: linear
       direction:
       - 1.0
@@ -459,7 +478,7 @@ twin:
       scale: 0.001
       offset: -0.15
     gripper_y:
-      glb_node: "Slider 46"
+      glb_node: Slider 46
       motion: linear
       direction:
       - 0.0
@@ -468,7 +487,7 @@ twin:
       scale: 0.001
       offset: -0.125
     gripper_z:
-      glb_node: "Slider 45"
+      glb_node: Slider 45
       motion: linear
       direction:
       - 0.0
@@ -486,7 +505,7 @@ twin:
       - 0.0
       - 1.0
     valve_press:
-      glb_node: "Slider 47"
+      glb_node: Slider 47
       travel_distance: 0.06
       motion: linear
       direction:
@@ -494,7 +513,7 @@ twin:
       - -1.0
       - 0.0
     valve_diverter:
-      glb_node: "Slider 51"
+      glb_node: Slider 51
       travel_distance: 0.65
       motion: rotary
       direction:
