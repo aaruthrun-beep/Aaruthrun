@@ -426,8 +426,20 @@ class GrblController(SerialController):
     async def home(self, axes: list[str] | None = None) -> None:
         if self._grbl_state == "Alarm":
             await self.send("$X", timeout=3.0)
+        # $H is only accepted while IDLE: wait out any queued motion (a return
+        # move from a previous search left the board in Run and $H failed with
+        # error:8).
+        deadline = time.monotonic() + 60.0
+        while self.status == ConnState.READY and time.monotonic() < deadline:
+            await self.send_realtime(b"?")
+            await asyncio.sleep(0.25)
+            if self._grbl_state in ("Idle", "Hold"):
+                break
         await self._resume_if_held()
-        resp = await self.send("$H", timeout=45.0)
+        # GRBL 1.2 accepts axis letters after $H ($HX, $HXY, ...): home only
+        # the requested axes instead of every configured one.
+        cmd = "$H" + "".join(a.upper() for a in axes) if axes else "$H"
+        resp = await self.send(cmd, timeout=180.0)
         if not resp.ok:
             raise ControllerError(resp.error or "GRBL $H homing failed")
         # Best effort: the board can be busy right after homing.

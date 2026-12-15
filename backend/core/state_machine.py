@@ -616,7 +616,7 @@ class MachineEngine:
 
         target_names = logical_axes or list(self.cfg.axes.keys())
         marlin_phys: list[str] = []
-        grbl_needed = False
+        grbl_letters: list[str] = []
 
         for name in target_names:
             if name not in self.cfg.axes:
@@ -630,7 +630,7 @@ class MachineEngine:
                 if ax_cfg.physical_axis.upper() != "E":
                     marlin_phys.append(ax_cfg.physical_axis.upper())
             else:
-                grbl_needed = True
+                grbl_letters.append(ax_cfg.physical_axis.upper())
 
         errors: list[str] = []
         grbl_skipped = False
@@ -639,9 +639,12 @@ class MachineEngine:
                 await self.marlin.home(marlin_phys)
             except Exception as exc:
                 errors.append(f"Marlin G28: {exc}")
-        if grbl_needed:
+        if grbl_letters:
             try:
-                await self.grbl.home()
+                # $HXY (combined) is rejected by this firmware (error:3), but
+                # single letters work: $HX, $HY, ... one at a time.
+                for letter in grbl_letters:
+                    await self.grbl.home([letter])
             except Exception as exc:
                 msg = str(exc).lower()
                 # $22=0 means the Mega has no homing cycle configured (no
@@ -1037,7 +1040,10 @@ class MachineEngine:
         # can be narrower than a coarse step, and overshooting it made the
         # search run away from the switch for the whole travel.
         current = float(self.axes_state[name]["pos"])
-        for direction in (sign, -sign):
+        fine_dirs: tuple[float, ...] = (sign,)
+        if not getattr(ax_cfg, "home_search_one_way", False):
+            fine_dirs = (sign, -sign)
+        for direction in fine_dirs:
             probe = current
             for _ in range(10):
                 if await self._endstop_state(ax_cfg, key):
