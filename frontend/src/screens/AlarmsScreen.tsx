@@ -17,14 +17,12 @@ interface AlarmHistoryEntry {
 }
 
 export const AlarmsScreen: React.FC = () => {
-  const { telemetry, apiCall, pushFeedback } = useHmi();
+  const { telemetry, apiCall } = useHmi();
   const activeAlarms = telemetry.alarms || [];
-  const unackedCount = activeAlarms.filter((a) => !a.ack).length;
 
   const [history, setHistory] = useState<AlarmHistoryEntry[]>([]);
   const [levelFilter, setLevelFilter] = useState<string>("ALL");
   const [codeQuery, setCodeQuery] = useState<string>("");
-  const [busy, setBusy] = useState(false);
 
   const loadHistory = useCallback(async () => {
     const params = new URLSearchParams();
@@ -46,36 +44,11 @@ export const AlarmsScreen: React.FC = () => {
     loadHistory();
   }, [loadHistory, activeAlarms.length]);
 
-  const acknowledge = async (alarmId?: string) => {
-    setBusy(true);
-    try {
-      await apiCall("/cmd/ack_alarm", {
-        method: "POST",
-        body: alarmId ? { alarm_id: alarmId } : {},
-      });
-      await loadHistory();
-      pushFeedback("ok", alarmId ? `Acknowledged alarm ${alarmId}` : "All active alarms acknowledged");
-    } catch {
-      // handled
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div style={{ display: "grid", gridTemplateRows: "minmax(180px, auto) minmax(0, 1fr)", gap: "var(--gap)", height: "100%", minHeight: 0 }}>
       {/* Active Alarms Panel */}
       <Panel
         title={`Active Alarms (${activeAlarms.length})`}
-        right={
-          <button
-            className="btn-primary btn-sm"
-            disabled={busy || unackedCount === 0}
-            onClick={() => acknowledge(undefined)}
-          >
-            Acknowledge all
-          </button>
-        }
         bodyStyle={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto" }}
       >
         {activeAlarms.length === 0 ? (
@@ -118,14 +91,6 @@ export const AlarmsScreen: React.FC = () => {
                     Action: {alarm.suggested_action}
                   </div>
                 </div>
-
-                <button
-                  disabled={busy || alarm.ack}
-                  onClick={() => acknowledge(alarm.id)}
-                  style={{ minHeight: "48px", minWidth: "128px" }}
-                >
-                  {alarm.ack ? "Acknowledged" : "Acknowledge"}
-                </button>
               </div>
             );
           })

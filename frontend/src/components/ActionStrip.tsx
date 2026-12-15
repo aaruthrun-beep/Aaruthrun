@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { useHmi } from "../store/hmiStore";
-import { IconArrowLeft, IconArrowRight, IconHome, IconPause, IconPlay, IconReset, IconStop } from "./Icons";
+import { IconArrowLeft, IconArrowRight, IconHome, IconPause, IconPlay, IconStop } from "./Icons";
 
 interface HoldButtonProps {
   label: string;
@@ -152,15 +152,6 @@ export const ActionStrip: React.FC = () => {
 
   const canStop = (isRunning || isPaused || isCyclePause || anyAxisMoving) && !busy;
 
-  const hasUnackedHalting = (telemetry.alarms || []).some((a) => a.halts_sequence && !a.ack);
-  const canReset =
-    (st === "ESTOP" || (st === "ALARM" && !hasUnackedHalting) || Boolean(telemetry.machine.last_error)) &&
-    !estopActive &&
-    !isRunning &&
-    !isPaused &&
-    !isCyclePause &&
-    !busy;
-
   const canHomeBtn =
     !busy && !estopActive && !isRunning && !isPaused && !isCyclePause && st !== "ALARM" && st !== "ESTOP" && st !== "BOOT";
   const canSetZero = canHomeBtn;
@@ -229,15 +220,6 @@ export const ActionStrip: React.FC = () => {
         disabled={!canStop}
         icon={<IconStop size={20} />}
         onConfirm={() => runCmd("/cmd/stop")}
-      />
-
-      <HoldConfirmButton
-        label="Reset"
-        compact={compact}
-        className={canReset ? "state-btn-info" : ""}
-        disabled={!canReset}
-        icon={<IconReset size={20} />}
-        onConfirm={() => runCmd("/cmd/reset")}
       />
     </aside>
   );
