@@ -632,18 +632,34 @@ class MachineEngine:
             else:
                 grbl_needed = True
 
-        try:
-            tasks = []
-            if marlin_phys:
-                tasks.append(self.marlin.home(marlin_phys))
-            if grbl_needed:
-                tasks.append(self.grbl.home())
-            if tasks:
-                await asyncio.gather(*tasks)
-        except Exception as exc:
-            self.mark_position_unverified(f"Homing failed: {exc}")
-            await self._halt_for_fault(f"Homing failed: {exc}")
-            raise CommandRejectedError(f"Homing failed: {exc}") from exc
+        errors: list[str] = []
+        grbl_skipped = False
+        if marlin_phys:
+            try:
+                await self.marlin.home(marlin_phys)
+            except Exception as exc:
+                errors.append(f"Marlin G28: {exc}")
+        if grbl_needed:
+            try:
+                await self.grbl.home()
+            except Exception as exc:
+                msg = str(exc).lower()
+                # $22=0 means the Mega has no homing cycle configured (no
+                # switches). That must not fail homing of the other axes.
+                if "$22" in msg or "homing cycle is not enabled" in msg:
+                    grbl_skipped = True
+                    self.logger.log_event(
+                        "WARN", "state_machine", "GRBL_HOMING_DISABLED",
+                        "GRBL homing is disabled (settings $22=0): GRBL axes skipped. "
+                        "Enable $22=1 (and set $23) if they have home switches.",
+                    )
+                else:
+                    errors.append(f"GRBL $H: {exc}")
+        if errors:
+            reason = "; ".join(errors)
+            self.mark_position_unverified(f"Homing failed: {reason}")
+            await self._halt_for_fault(f"Homing failed: {reason}")
+            raise CommandRejectedError(f"Homing failed: {reason}")
 
         soft_failed: list[str] = []
         soft_reasons: list[str] = []
@@ -657,8 +673,11 @@ class MachineEngine:
                 if not ok:
                     soft_failed.append(name)
 
+        skipped = set(soft_failed)
+        if grbl_skipped:
+            skipped.update(n for n in target_names if self.cfg.axes[n].controller != "marlin")
         for name in target_names:
-            if name in soft_failed:
+            if name in skipped:
                 continue
             self.axes_state[name]["homed"] = True
         if all(a["homed"] for a in self.axes_state.values()):
@@ -964,10 +983,17 @@ class MachineEngine:
         """
         ax_cfg = self.cfg.axes[name]
         key = (ax_cfg.home_endstop or f"{ax_cfg.physical_axis.lower()}_min").lower()
-        try:
-            endstops = await self.marlin.read_endstops()
-        except Exception:
-            return False
+        # M119 replies are demuxed one command behind; a single read can come
+        # back empty even though the endstops are fine. Retry before deciding.
+        endstops: dict[str, bool] = {}
+        for _ in range(6):
+            try:
+                endstops = await self.marlin.read_endstops()
+            except Exception:
+                endstops = {}
+            if endstops:
+                break
+            await asyncio.sleep(0.25)
         if key not in endstops:
             raise CommandRejectedError(
                 f"{name}: endstop '{key}' is not reported by the controller "
