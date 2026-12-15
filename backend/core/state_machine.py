@@ -216,6 +216,7 @@ class MachineEngine:
         self._position_confidence_lost: bool = True
         self._last_alarm_raise_ts: dict[str, float] = {}
         self._disconnect_watchers: set[str] = set()
+        self._auto_clear_since: float = 0.0
 
         # Cycle & batch progress
         self.current_step_id: int | None = None
@@ -488,11 +489,58 @@ class MachineEngine:
 
                 await self._sync_axes_positions()
                 await self._sync_status_led()
+                await self._maybe_auto_clear_alarm()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 pass
             await asyncio.sleep(0.05)
+
+    # How long an ALARM must persist with all links healthy before it is
+    # cleared automatically (the HMI no longer has Acknowledge/Reset).
+    _AUTO_CLEAR_DELAY_S = 5.0
+
+    async def _maybe_auto_clear_alarm(self) -> None:
+        """Clear a latched ALARM once its cause is gone.
+
+        Conditions: machine in ALARM, no E-stop, both motion links READY, no
+        cycle task still unwinding. After the delay it acknowledges the
+        alarms and resets. This never restarts a cycle: the fault marked the
+        position unverified, so reset lands in HOMING_REQUIRED and an
+        operator must home and start again.
+        """
+        if (
+            self.state != MachineState.ALARM
+            or self.io.inputs.get("estop")
+            or self.marlin.status != ConnState.READY
+            or self.grbl.status != ConnState.READY
+            or (self._cycle_task and not self._cycle_task.done())
+        ):
+            self._auto_clear_since = 0.0
+            return
+        now = time.monotonic()
+        if not self._auto_clear_since:
+            self._auto_clear_since = now
+            return
+        if now - self._auto_clear_since < self._AUTO_CLEAR_DELAY_S:
+            return
+        self._auto_clear_since = 0.0
+        try:
+            self.alarm_mgr.acknowledge()
+            self.alarm_mgr.clear_acknowledged()
+            # An alarm always invalidates the homing reference: the reset must
+            # land in HOMING_REQUIRED, never straight back in IDLE where a
+            # cycle could be started without re-homing.
+            self.mark_position_unverified("Alarm auto-cleared; re-home required")
+            self.logger.log_event(
+                "WARN", "state_machine", "ALARM_AUTO_CLEARED",
+                "Alarm cleared automatically: controller links recovered",
+            )
+            await self.cmd_reset()
+        except Exception as exc:
+            self.logger.log_event(
+                "WARN", "state_machine", "ALARM_AUTO_CLEAR_FAILED", str(exc)
+            )
 
     async def _sync_status_led(self) -> None:
         """Show the machine status on the UNO Q built-in LED.

@@ -437,6 +437,35 @@ def test_relative_move_step(tmp_path: Path) -> None:
         assert pos == 125.0
 
 
+def test_alarm_auto_clears_when_links_recover(tmp_path: Path) -> None:
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        engine = app.state.engine
+        engine._AUTO_CLEAR_DELAY_S = 0.5
+        assert client.post("/cmd/home").status_code == 200
+        assert client.post("/sim/disconnect", json={"target": "marlin", "disconnected": True}).status_code == 200
+
+        # The alarm is only confirmed after the reconnect grace, so wait for it.
+        deadline = time.time() + 25.0
+        state = ""
+        while time.time() < deadline:
+            state = client.get("/health").json().get("state", "")
+            if state == "ALARM":
+                break
+            time.sleep(0.25)
+        assert state == "ALARM"
+
+        assert client.post("/sim/disconnect", json={"target": "marlin", "disconnected": False}).status_code == 200
+        deadline = time.time() + 25.0
+        while time.time() < deadline:
+            state = client.get("/health").json().get("state", "")
+            if state == "HOMING_REQUIRED":
+                break
+            time.sleep(0.25)
+        assert state == "HOMING_REQUIRED"
+
+
 def test_reset_turns_all_relays_off(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
