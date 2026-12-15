@@ -575,6 +575,8 @@ class MachineEngine:
                 raise CommandRejectedError(f"Unknown axis '{name}'")
             ax_cfg = self.cfg.axes[name]
             if ax_cfg.controller == "marlin":
+                if getattr(ax_cfg, "soft_home", False):
+                    continue  # handled by the guarded switch search below
                 # Marlin cannot home the extruder (E); the ring dispenser has no
                 # endstop, so leave it out of G28 instead of failing the homing.
                 if ax_cfg.physical_axis.upper() != "E":
@@ -595,7 +597,18 @@ class MachineEngine:
             await self._halt_for_fault(f"Homing failed: {exc}")
             raise CommandRejectedError(f"Homing failed: {exc}") from exc
 
+        soft_failed: list[str] = []
         for name in target_names:
+            if self.cfg.axes[name].controller == "marlin" and getattr(self.cfg.axes[name], "soft_home", False):
+                ok = False
+                with suppress(Exception):
+                    ok = await self._soft_home_axis(name)
+                if not ok:
+                    soft_failed.append(name)
+
+        for name in target_names:
+            if name in soft_failed:
+                continue
             self.axes_state[name]["homed"] = True
         if all(a["homed"] for a in self.axes_state.values()):
             self._position_confidence_lost = False
@@ -840,17 +853,11 @@ class MachineEngine:
         payload = self.cfg.model_dump(mode="json")
         results: list[dict[str, Any]] = []
         for name in targets:
-            ax_cfg = self.cfg.axes[name]
-            physical = self._axis_to_physical(ax_cfg, float(self.axes_state[name]["pos"]))
-            offset = round(float(physical), 3)
-            payload["axes"][name]["zero_offset"] = offset
+            offset = await self._store_axis_zero(name, payload)
             results.append({"axis": name, "zero_offset": offset, "pos": 0.0})
 
         validated, _backup = self.config_mgr.update(payload)
         self.cfg = validated
-        for name in targets:
-            self.axes_state[name]["pos"] = 0.0
-            self.axes_state[name]["homed"] = True
         if all(a["homed"] for a in self.axes_state.values()):
             self._position_confidence_lost = False
             self.last_error = None
@@ -859,6 +866,97 @@ class MachineEngine:
 
         await self._sync_axes_positions()
         return {"zeroed": results}
+
+    async def _store_axis_zero(self, name: str, payload: dict[str, Any]) -> float:
+        """Record the axis's current physical position as its logical zero.
+
+        Fills `payload` (a config dump) but does not save it: the caller
+        saves once for a batch. Marks the axis homed and shows pos 0.
+        """
+        ax_cfg = self.cfg.axes[name]
+        physical = self._axis_to_physical(ax_cfg, float(self.axes_state[name]["pos"]))
+        offset = round(float(physical), 3)
+        payload["axes"][name]["zero_offset"] = offset
+        self.axes_state[name]["pos"] = 0.0
+        self.axes_state[name]["homed"] = True
+        return offset
+
+    async def _soft_home_axis(self, name: str, *, step: float = 5.0) -> bool:
+        """Home one Marlin axis against its endstop switch.
+
+        The switch coordinate is logical 0 (that is what the last successful
+        home stored), so the normal case is ONE continuous move to 0 followed
+        by a switch check -- no stepping. Only when that check fails (switch
+        moved, controller coordinate lost) does it fall back to a guarded
+        step search, trying home_dir first and then the other way, and
+        storing the trigger point as the new zero.
+        """
+        ax_cfg = self.cfg.axes[name]
+        key = f"{ax_cfg.physical_axis.lower()}_min"
+        try:
+            endstops = await self.marlin.read_endstops()
+        except Exception:
+            return False
+        if key not in endstops:
+            return False
+
+        feed = max(ax_cfg.speed_limits.min_feed, min(600.0, ax_cfg.speed_limits.max_feed))
+        start = float(self.axes_state[name]["pos"])
+
+        if endstops.get(key):
+            # On the switch: it defines zero, whatever the controller's
+            # coordinate or the stored offset says (a board reset loses the
+            # controller coordinate). Re-zero here.
+            payload = self.cfg.model_dump(mode="json")
+            await self._store_axis_zero(name, payload)
+            validated, _backup = self.config_mgr.update(payload)
+            self.cfg = validated
+            self.logger.log_event(
+                "INFO", "state_machine", "SOFT_HOME",
+                f"{name}: already on switch {key}; zero set here",
+            )
+            return True
+
+        # Continuous approach to the stored switch coordinate (logical 0).
+        if abs(start) <= ax_cfg.max_travel:
+            try:
+                await self.move_logical_axes({name: 0.0}, feed, wait=True)
+                if (await self.marlin.read_endstops()).get(key):
+                    self.logger.log_event(
+                        "INFO", "state_machine", "SOFT_HOME",
+                        f"{name}: continuous home to stored zero, switch {key} confirmed",
+                    )
+                    return True
+            except Exception:
+                pass
+
+        # Fallback: guarded search. home_dir is the physical direction;
+        # invert flips the logical sign.
+        sign = (1.0 if int(getattr(ax_cfg, "home_dir", -1)) > 0 else -1.0)
+        if getattr(ax_cfg, "invert", False):
+            sign = -sign
+        current = float(self.axes_state[name]["pos"])
+        for direction in (sign, -sign):
+            traveled = 0.0
+            while traveled < ax_cfg.max_travel:
+                if (await self.marlin.read_endstops()).get(key):
+                    payload = self.cfg.model_dump(mode="json")
+                    await self._store_axis_zero(name, payload)
+                    validated, _backup = self.config_mgr.update(payload)
+                    self.cfg = validated
+                    self.logger.log_event(
+                        "INFO", "state_machine", "SOFT_HOME",
+                        f"{name}: switch {key} found after {traveled:.0f} {ax_cfg.units}; zero set there",
+                    )
+                    return True
+                current += direction * step
+                await self.move_logical_axes({name: current}, feed, wait=True)
+                traveled += step
+            # Not this way: go back to the start before searching the other.
+            if current != start:
+                await self.move_logical_axes({name: start}, feed, wait=True)
+                current = start
+        return False
 
     async def manual_jog(self, axis: str, delta: float, feed: float | None = None) -> dict[str, Any]:
         self._assert_manual_ready()

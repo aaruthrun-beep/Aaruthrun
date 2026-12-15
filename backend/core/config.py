@@ -93,6 +93,10 @@ class AxisConfig(BaseModel):
     max_travel: float = Field(100.0, gt=0)
     min_travel: float = 0.0
     home_dir: int = -1
+    # Home by searching for this axis's endstop switch in software (guarded
+    # small steps, zero set where it triggers) instead of firmware G28/$H.
+    # For cells whose switches sit opposite the firmware home direction.
+    soft_home: bool = False
     # Software direction invert. When true the value sent to the controller is
     # the negative of the logical position, and the reported position is flipped
     # back, so the motor turns the other way without a firmware change.

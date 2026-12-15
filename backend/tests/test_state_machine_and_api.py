@@ -383,6 +383,28 @@ def test_manual_set_zero_references_axis_to_current_position(tmp_path: Path) -> 
         assert pos == 10.0
 
 
+def test_soft_home_searches_for_switch(tmp_path: Path) -> None:
+    """gripper_y is soft_home: Home must search the endstop in guarded steps
+    (both directions when needed) and zero the axis where it triggers."""
+    cfg_path, recipes_dir = _make_isolated_env(tmp_path)
+    app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
+    with TestClient(app) as client:
+        engine = app.state.engine
+        assert engine.cfg.axes["gripper_y"].soft_home is True
+        calls = {"n": 0}
+
+        async def fake_read_endstops():
+            calls["n"] += 1
+            return {"y_min": calls["n"] > 4}
+
+        engine.marlin.read_endstops = fake_read_endstops  # type: ignore[method-assign]
+        r = client.post("/cmd/home", json={"axes": ["gripper_y"]})
+        assert r.status_code == 200, r.text
+        assert calls["n"] > 4
+        assert engine.axes_state["gripper_y"]["homed"] is True
+        assert engine.axes_state["gripper_y"]["pos"] == 0.0
+
+
 def test_relative_move_step(tmp_path: Path) -> None:
     cfg_path, recipes_dir = _make_isolated_env(tmp_path)
     app = create_app(config_path=cfg_path, recipes_dir=recipes_dir, sim_speed_multiplier=6.0)
@@ -591,7 +613,9 @@ def test_diagnostics_vision_endpoints_and_spa_bundle(tmp_path: Path) -> None:
         assert diag["controllers"]["marlin"]["status"] == "READY"
         assert diag["controllers"]["grbl"]["status"] == "READY"
         assert list(diag["inputs"].keys()) == ["estop"]
-        assert len(diag["tbd_items"]) > 0
+        # Every TBD placeholder is filled in the shipped config; the field stays
+        # for configs that still have pending values.
+        assert isinstance(diag["tbd_items"], list)
 
         # One access level: the raw console takes a command without a PIN.
         raw_ok = client.post("/diagnostics/serial/marlin", json={"command": "M114"})
