@@ -646,11 +646,14 @@ class MachineEngine:
             raise CommandRejectedError(f"Homing failed: {exc}") from exc
 
         soft_failed: list[str] = []
+        soft_reasons: list[str] = []
         for name in target_names:
             if self.cfg.axes[name].controller == "marlin" and getattr(self.cfg.axes[name], "soft_home", False):
                 ok = False
-                with suppress(Exception):
+                try:
                     ok = await self._soft_home_axis(name)
+                except Exception as exc:
+                    soft_reasons.append(f"{name}: {exc}")
                 if not ok:
                     soft_failed.append(name)
 
@@ -665,6 +668,10 @@ class MachineEngine:
                 self._transition(MachineState.IDLE, "All axes homed")
 
         await self._sync_axes_positions()
+        if soft_failed:
+            # Never fail silently: the HMI shows this as a rejected command.
+            detail = "; ".join(soft_reasons) if soft_reasons else "switch not found within travel"
+            raise CommandRejectedError(f"Soft home failed for {', '.join(soft_failed)} ({detail})")
 
     @staticmethod
     def _axis_to_physical(ax_cfg: Any, pos: float) -> float:
@@ -962,7 +969,10 @@ class MachineEngine:
         except Exception:
             return False
         if key not in endstops:
-            return False
+            raise CommandRejectedError(
+                f"{name}: endstop '{key}' is not reported by the controller "
+                f"(M119 keys: {', '.join(sorted(endstops)) or 'none'})"
+            )
 
         feed = max(ax_cfg.speed_limits.min_feed, min(600.0, ax_cfg.speed_limits.max_feed))
         start = float(self.axes_state[name]["pos"])
