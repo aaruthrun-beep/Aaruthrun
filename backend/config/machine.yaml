@@ -130,7 +130,7 @@ axes:
     hardware_tag: MARLIN_Z1_Z2_SLIDER_45
     units: mm
     steps_per_mm: 25.0
-    accel: 100.0
+    accel: 500.0
     max_travel: 120.0
     min_travel: 0.0
     home_dir: -1
