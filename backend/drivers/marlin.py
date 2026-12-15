@@ -334,9 +334,27 @@ class MarlinController(SerialController):
         self._moving = True
         try:
             cmd = "G28" if not axes else "G28 " + " ".join(a.upper() for a in axes)
-            resp = await self.send(cmd, timeout=45.0)
-            if not resp.ok:
-                raise ControllerError(resp.error or "Marlin G28 failed")
+            # Homing has a fast approach plus a slow re-approach; on a long
+            # axis that easily exceeds a minute, and 45 s used to time out just
+            # before the switch triggered, raising a false MOVE_TIMEOUT.
+            try:
+                resp = await self.send(cmd, timeout=180.0)
+                if not resp.ok:
+                    raise ControllerError(resp.error or "Marlin G28 failed")
+            except Exception:
+                # A late `ok` is still a finished home: accept it when the
+                # endstop of a homed axis is now hit, otherwise re-raise.
+                letters = [a.upper() for a in (axes or [])]
+                try:
+                    es = await self.read_endstops()
+                except Exception:
+                    es = {}
+                if not any(
+                    es.get(f"{letter.lower()}_{side}")
+                    for letter in letters
+                    for side in ("min", "max")
+                ):
+                    raise
             # G90/M114 right after homing are best effort: the board is often
             # still busy finalising the home move and defers them past their
             # deadline. Timing out there must not fail a homing that
