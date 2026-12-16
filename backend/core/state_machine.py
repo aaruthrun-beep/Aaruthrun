@@ -644,7 +644,18 @@ class MachineEngine:
                 # $HXY (combined) is rejected by this firmware (error:3), but
                 # single letters work: $HX, $HY, ... one at a time.
                 for letter in grbl_letters:
-                    await self.grbl.home([letter])
+                    try:
+                        await self.grbl.home([letter])
+                    except Exception as exc:
+                        # The engine occasionally aborts a cycle with ALARM:6
+                        # (reset during homing). Unlock and retry once.
+                        msg = str(exc).lower()
+                        if "alarm:6" not in msg and "reset during active homing" not in msg:
+                            raise
+                        with suppress(Exception):
+                            await self.grbl.send("$X", timeout=3.0)
+                        await asyncio.sleep(0.5)
+                        await self.grbl.home([letter])
             except Exception as exc:
                 msg = str(exc).lower()
                 # $22=0 means the Mega has no homing cycle configured (no
